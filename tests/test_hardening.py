@@ -61,3 +61,17 @@ def test_fallback_windows_are_marked():
     v = VideoRecord(video_id="x"*11, show_name="S", title="t", url="u", duration_sec=300, created_at="now")
     w = propose_candidate_windows(v, None, Settings())
     assert w and all(x["rationale"].startswith("FALLBACK") for x in w)
+
+
+def test_youtube_bot_block_not_retried():
+    calls = []
+
+    def fn():
+        calls.append(1)
+        raise RuntimeError("yt-dlp failed (exit 1): ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot.")
+
+    try:
+        retry_with_backoff(fn, max_attempts=3, base_delay=0.01, retryable_exceptions=(RuntimeError,))
+    except RuntimeError:
+        pass
+    assert len(calls) == 1

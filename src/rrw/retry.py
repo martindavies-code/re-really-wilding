@@ -17,8 +17,20 @@ def is_transient_http_status(status_code: int) -> bool:
     return status_code in TRANSIENT_STATUSES
 
 
+PERMANENT_MESSAGE_MARKERS = (
+    "sign in to confirm",
+    "confirm you're not a bot",
+    "confirm you\u2019re not a bot",
+    "confirm you're human",
+    "confirm you\u2019re human",
+)
+
+
 def is_permanent_client_error(exc: BaseException) -> bool:
-    """True for HTTP 4xx (except 408/429) such as a bad API key; retrying cannot help."""
+    """True for HTTP 4xx (except 408/429) such as a bad API key, or a YouTube bot-check; retrying cannot help."""
+    text = str(exc).lower()
+    if any(m in text for m in PERMANENT_MESSAGE_MARKERS):
+        return True
     code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
     if code is None:
         resp = getattr(exc, "resp", None)
