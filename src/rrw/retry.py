@@ -17,6 +17,19 @@ def is_transient_http_status(status_code: int) -> bool:
     return status_code in TRANSIENT_STATUSES
 
 
+def is_permanent_client_error(exc: BaseException) -> bool:
+    """True for HTTP 4xx (except 408/429) such as a bad API key; retrying cannot help."""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if code is None:
+        resp = getattr(exc, "resp", None)
+        code = getattr(resp, "status", None)
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return False
+    return 400 <= code < 500 and code not in (408, 429)
+
+
 def retry_with_backoff(
     fn: Callable[[], T],
     *,
@@ -30,6 +43,9 @@ def retry_with_backoff(
         try:
             return fn()
         except retryable_exceptions as exc:
+            if is_permanent_client_error(exc):
+                log.error("Not retrying permanent error: %s", exc)
+                raise
             if attempt >= max_attempts:
                 log.error("Giving up after %d attempts: %s", attempt, exc)
                 raise
