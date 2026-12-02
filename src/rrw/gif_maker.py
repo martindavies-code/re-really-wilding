@@ -94,7 +94,7 @@ def render_gif(
             base_vf = f"yadif=mode=0:parity=-1:deint=1,fps={fps},scale={width}:-2:flags=lanczos,setsar=1"
             if caption:
                 base_vf += (
-                    f",drawtext=textfile='{escaped_caption}':{fontfile_part}fontsize={fontsize}"
+                    f",drawtext=textfile='{escaped_caption}':expansion=none:{fontfile_part}fontsize={fontsize}"
                     ":fontcolor=white:borderw=2:bordercolor=black:x=(w-text_w)/2:y=h-th-14:line_spacing=4"
                 )
             _run_ffmpeg([
