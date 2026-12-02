@@ -1,0 +1,169 @@
+[
+  {
+    "name": "The Really Wild Show",
+    "search_queries": [
+      "The Really Wild Show BBC clip",
+      "Terry Nutkins Michaela Strachan Really Wild Show"
+    ],
+    "default_tags": [
+      "the really wild show",
+      "bbc",
+      "90s british tv",
+      "uk kids tv",
+      "retro tv"
+    ]
+  },
+  {
+    "name": "ChuckleVision",
+    "search_queries": [
+      "ChuckleVision best moments clip",
+      "Chuckle Brothers to me to you clip"
+    ],
+    "default_tags": [
+      "chucklevision",
+      "chuckle brothers",
+      "cbbc",
+      "90s british tv",
+      "uk kids tv"
+    ]
+  },
+  {
+    "name": "The Crystal Maze",
+    "search_queries": [
+      "The Crystal Maze Richard O'Brien clip",
+      "Crystal Maze 90s funniest moments"
+    ],
+    "default_tags": [
+      "the crystal maze",
+      "richard obrien",
+      "channel 4",
+      "90s british tv",
+      "retro tv"
+    ]
+  },
+  {
+    "name": "Bodger & Badger",
+    "search_queries": [
+      "Bodger and Badger mashed potato clip",
+      "Bodger and Badger BBC clip"
+    ],
+    "default_tags": [
+      "bodger and badger",
+      "cbbc",
+      "90s british tv",
+      "uk kids tv",
+      "mashed potato"
+    ]
+  },
+  {
+    "name": "Art Attack",
+    "search_queries": [
+      "Art Attack Neil Buchanan clip",
+      "Art Attack The Head clip"
+    ],
+    "default_tags": [
+      "art attack",
+      "neil buchanan",
+      "citv",
+      "90s british tv",
+      "uk kids tv"
+    ]
+  },
+  {
+    "name": "Knightmare",
+    "search_queries": [
+      "Knightmare CITV best moments",
+      "Knightmare Treguard clip"
+    ],
+    "default_tags": [
+      "knightmare",
+      "citv",
+      "80s british tv",
+      "90s british tv",
+      "uk kids tv"
+    ]
+  },
+  {
+    "name": "Fun House",
+    "search_queries": [
+      "Fun House Pat Sharp clip",
+      "Fun House CITV 90s clip"
+    ],
+    "default_tags": [
+      "fun house",
+      "pat sharp",
+      "citv",
+      "90s british tv",
+      "uk kids tv"
+    ]
+  },
+  {
+    "name": "999",
+    "search_queries": [
+      "999 Michael Buerk BBC clip",
+      "BBC 999 90s reconstruction clip"
+    ],
+    "default_tags": [
+      "bbc 999",
+      "michael buerk",
+      "bbc",
+      "90s british tv",
+      "retro tv"
+    ]
+  },
+  {
+    "name": "Blue Peter",
+    "search_queries": [
+      "Blue Peter 80s 90s classic clip",
+      "Blue Peter animal chaos clip"
+    ],
+    "default_tags": [
+      "blue peter",
+      "bbc",
+      "cbbc",
+      "80s british tv",
+      "90s british tv"
+    ]
+  },
+  {
+    "name": "Live & Kicking",
+    "search_queries": [
+      "Live and Kicking BBC 90s clip",
+      "Trev and Simon Live and Kicking clip"
+    ],
+    "default_tags": [
+      "live and kicking",
+      "bbc",
+      "90s british tv",
+      "saturday morning tv"
+    ]
+  },
+  {
+    "name": "SM:TV Live",
+    "search_queries": [
+      "SMTV Live Ant and Dec 90s clip",
+      "SMTV Live Wonkey Donkey clip"
+    ],
+    "default_tags": [
+      "smtv live",
+      "ant and dec",
+      "itv",
+      "90s british tv",
+      "saturday morning tv"
+    ]
+  },
+  {
+    "name": "Grange Hill",
+    "search_queries": [
+      "Grange Hill 80s 90s clip",
+      "Grange Hill Zammo Bronson clip"
+    ],
+    "default_tags": [
+      "grange hill",
+      "bbc",
+      "80s british tv",
+      "90s british tv",
+      "uk kids tv"
+    ]
+  }
+]

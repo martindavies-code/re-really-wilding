@@ -1,0 +1,195 @@
+name: Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "batch or rerender_clip"
+        required: false
+        type: choice
+        default: "batch"
+        options: [batch, rerender_clip]
+      limit:
+        description: "Max clips to render"
+        required: false
+        type: string
+        default: "5"
+      retry_failed:
+        description: "Retry failed clips first"
+        required: false
+        type: boolean
+        default: false
+      clip_id:
+        description: "Clip id (rerender_clip)"
+        required: false
+        type: string
+        default: ""
+      local_start_sec:
+        description: "Trim start seconds (rerender_clip)"
+        required: false
+        type: string
+        default: ""
+      local_end_sec:
+        description: "Trim end seconds (rerender_clip)"
+        required: false
+        type: string
+        default: ""
+      caption_text:
+        description: "Caption overlay (rerender_clip)"
+        required: false
+        type: string
+        default: ""
+      triggered_by:
+        description: "GitHub username"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-branch-write
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || secrets.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+      GEMINI_THINKING_LEVEL: ${{ vars.GEMINI_THINKING_LEVEL || secrets.GEMINI_THINKING_LEVEL || 'medium' }}
+      GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
+      GIPHY_USERNAME: ${{ secrets.GIPHY_USERNAME }}
+      YOUTUBE_COOKIES_B64: ${{ secrets.YOUTUBE_COOKIES_B64 }}
+      WORKSPACE_DIR: workspace
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: .
+
+      - name: Bootstrap or check out data branch into workspace/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git clone --single-branch --branch data "$URL" workspace
+          else
+            echo "origin/data does not exist yet; creating orphan branch"
+            mkdir -p workspace
+            cd workspace
+            git init -q -b data
+            printf '%s\n' '{"schema_version": 1, "next_clip_id": 1, "videos": {}, "clips": []}' > state.json
+            git add state.json
+            git commit -q -m "Initialise data branch"
+            git remote add origin "$URL"
+            git push origin data
+          fi
+          cp workspace/state.json "$RUNNER_TEMP/state_base.json"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install ffmpeg and fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install package
+        run: pip install .
+
+      - name: Render
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          LIMIT: ${{ inputs.limit }}
+          RETRY_FAILED: ${{ inputs.retry_failed }}
+          CLIP_ID: ${{ inputs.clip_id }}
+          START_SEC: ${{ inputs.local_start_sec }}
+          END_SEC: ${{ inputs.local_end_sec }}
+          CAPTION: ${{ inputs.caption_text }}
+          TRIGGERED_BY: ${{ inputs.triggered_by || github.actor }}
+        run: |
+          set -euo pipefail
+          [[ "$LIMIT" =~ ^[0-9]+$ ]] || LIMIT=5
+          case "$MODE" in
+            batch)
+              args=(render --limit "$LIMIT")
+              if [ "$RETRY_FAILED" = "true" ]; then args+=(--retry-failed); fi
+              rrw "${args[@]}" ;;
+            rerender_clip)
+              if [ -z "$CLIP_ID" ] || [ -z "$START_SEC" ] || [ -z "$END_SEC" ]; then
+                echo "::error::clip_id, local_start_sec and local_end_sec are required"; exit 1
+              fi
+              rrw rerender --clip-id "$CLIP_ID" --start "$START_SEC" --end "$END_SEC" --caption "$CAPTION" --triggered-by "$TRIGGERED_BY" ;;
+            *)
+              echo "::error::Unknown mode $MODE"; exit 1 ;;
+          esac
+
+      - name: Commit and push data branch (merge-aware retry)
+        env:
+          COMMIT_MSG: "render (${{ inputs.mode }}) triggered by @${{ inputs.triggered_by || github.actor }}"
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp workspace/state.json "$RUNNER_TEMP/state_ours.json"
+          git -C workspace config user.name "github-actions[bot]"
+          git -C workspace config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C workspace add -A
+          if git -C workspace diff --cached --quiet; then
+            echo "No changes to push."
+            exit 0
+          fi
+          BASE_SHA=$(git -C workspace rev-parse HEAD)
+          git -C workspace commit -q -m "$COMMIT_MSG"
+          for attempt in 1 2 3 4 5; do
+            if git -C workspace push origin HEAD:data; then
+              echo "Pushed on attempt $attempt"
+              exit 0
+            fi
+            echo "::warning::Push rejected (attempt $attempt/5); merging with remote state.json"
+            if [ "$attempt" -ge 5 ]; then
+              break
+            fi
+            sleep $((RANDOM % 5 + 2))
+            git -C workspace fetch origin data
+            git -C workspace show origin/data:state.json > "$RUNNER_TEMP/state_theirs.json"
+            rm -rf "$RUNNER_TEMP/job_files"
+            mkdir -p "$RUNNER_TEMP/job_files"
+            git -C workspace diff --name-only --diff-filter=AM "$BASE_SHA" HEAD -- media raw | while IFS= read -r f; do
+              mkdir -p "$RUNNER_TEMP/job_files/$(dirname "$f")"
+              cp "workspace/$f" "$RUNNER_TEMP/job_files/$f"
+            done
+            git -C workspace diff --name-only --diff-filter=D "$BASE_SHA" HEAD -- media raw > "$RUNNER_TEMP/job_deleted.txt"
+            git -C workspace reset --hard origin/data
+            MERGE_OUT=$(rrw merge-state \
+              --base "$RUNNER_TEMP/state_base.json" \
+              --ours "$RUNNER_TEMP/state_ours.json" \
+              --theirs "$RUNNER_TEMP/state_theirs.json" \
+              --out workspace/state.json \
+              --workspace "$RUNNER_TEMP/job_files")
+            echo "$MERGE_OUT"
+            if echo "$MERGE_OUT" | grep -q '^renumbered:'; then
+              cp workspace/state.json "$RUNNER_TEMP/state_ours.json"
+            fi
+            cp -a "$RUNNER_TEMP/job_files/." workspace/
+            while IFS= read -r f; do
+              if [ -n "$f" ]; then rm -f "workspace/$f"; fi
+            done < "$RUNNER_TEMP/job_deleted.txt"
+            cp "$RUNNER_TEMP/state_theirs.json" "$RUNNER_TEMP/state_base.json"
+            git -C workspace add -A
+            BASE_SHA=$(git -C workspace rev-parse HEAD)
+            git -C workspace commit -q -m "$COMMIT_MSG" || true
+          done
+          echo "::error::Could not push to the data branch after 5 attempts (concurrent edits kept conflicting). Re-run the workflow."
+          exit 1

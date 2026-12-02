@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Re-Really Wilding</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Re-Really Wilding</h1>
+    <div class="who">
+      <span id="whoami"></span>
+      <code id="repo-label"></code>
+      <button id="signout" type="button" class="btn small" hidden>Sign Out</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main id="app" hidden>
+    <section class="activity" aria-label="GitHub Actions activity">
+      <h2>Activity</h2>
+      <ul id="runs" class="runs"></ul>
+    </section>
+
+    <details class="workbench" id="workbench">
+      <summary>Workbench</summary>
+      <div class="bench-grid">
+        <form id="f-hunt-show" class="panel">
+          <h3>Hunt configured show</h3>
+          <label>Show <select id="hs-show"></select></label>
+          <label>Limit <input id="hs-limit" type="number" min="1" max="10" value="3"></label>
+          <button class="btn primary" type="submit">Hunt YouTube</button>
+        </form>
+
+        <form id="f-hunt-custom" class="panel">
+          <h3>Custom YouTube search</h3>
+          <label>Show name <input id="hc-show" type="text" value="Custom" required></label>
+          <label>Search query <input id="hc-query" type="text" required></label>
+          <label>Default tags <input id="hc-tags" type="text" placeholder="comma, separated"></label>
+          <label>Limit <input id="hc-limit" type="number" min="1" max="10" value="3"></label>
+          <button class="btn primary" type="submit">Search &amp; Hunt</button>
+        </form>
+
+        <form id="f-hunt-url" class="panel">
+          <h3>Paste YouTube URL</h3>
+          <label>URL <input id="hu-url" type="url" required placeholder="https://www.youtube.com/watch?v=..."></label>
+          <label>Show name <input id="hu-show" type="text" value="Custom" required></label>
+          <label>Default tags <input id="hu-tags" type="text" placeholder="comma, separated"></label>
+          <button class="btn primary" type="submit">Add Video</button>
+        </form>
+
+        <form id="f-upload" class="panel">
+          <h3>Upload Local Video Clip (.mp4 / .webm)</h3>
+          <p class="hint">Max 20 MB. Bypasses YouTube bot blocks.</p>
+          <label>File <input id="up-file" type="file" accept=".mp4,.webm,video/mp4,video/webm" required></label>
+          <label>Show name <input id="up-show" type="text" value="Custom" required></label>
+          <label>Default tags <input id="up-tags" type="text" placeholder="comma, separated"></label>
+          <button class="btn primary" type="submit">Upload &amp; Render</button>
+        </form>
+
+        <form id="f-render" class="panel">
+          <h3>Render queue</h3>
+          <p>Queued clips: <strong id="queue-count">0</strong></p>
+          <label>Limit <input id="rq-limit" type="number" min="1" max="10" value="5"></label>
+          <label class="inline"><input id="rq-retry" type="checkbox"> Retry Failed</label>
+          <button class="btn primary" type="submit">Render Next Batch</button>
+        </form>
+
+        <div class="panel" id="p-publish">
+          <h3>Publish, export &amp; cleanup</h3>
+          <div class="stack">
+            <button id="b-tenor" class="btn" type="button">Download Tenor Pack (.zip)</button>
+            <button id="b-giphy-dry" class="btn" type="button">GIPHY Dry-Run</button>
+            <button id="b-giphy-live" class="btn warn" type="button">Publish Approved to GIPHY (Live)</button>
+            <button id="b-cleanup" class="btn" type="button">Clean Up Processed Raw MP4s</button>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <nav id="tabs" class="tabs" role="tablist" aria-label="Clip status"></nav>
+    <section id="grid" class="grid" aria-live="polite"></section>
+  </main>
+
+  <div id="gate" class="overlay" hidden>
+    <form id="gate-form" class="modal">
+      <h2>Sign in with GitHub</h2>
+      <p>Create a <strong>fine-grained personal access token</strong> at
+        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">github.com/settings/personal-access-tokens</a>,
+        scoped <em>only to this repository</em>, with repository permissions
+        <strong>Contents: Read and write</strong> and <strong>Actions: Read and write</strong>.
+        The token is stored only in this browser's <code>localStorage</code>.</p>
+      <label>Repository (owner/repo) <input id="gate-repo" type="text" required placeholder="owner/repo" autocomplete="off"></label>
+      <label>Token <input id="gate-token" type="password" required autocomplete="off" placeholder="github_pat_..."></label>
+      <p id="gate-error" class="error" role="alert"></p>
+      <button class="btn primary" type="submit">Sign In</button>
+    </form>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <script src="./zip.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
