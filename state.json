@@ -4,7 +4,7 @@
       "caption_text": "",
       "created_at": "2026-12-02T18:06:47Z",
       "description": "",
-      "error_message": "",
+      "error_message": "yt-dlp failed (exit 1): ERROR: [youtube] pAwEz1suVUI: Sign in to confirm you’re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies | Hint: YouTube blocked this download as a bot check. Set YOUTUBE_COOKIES_B64 (base64 Netscape cookies.txt) or upload the clip manually.",
       "file_size_bytes": 0,
       "gif_relpath": "",
       "giphy_id": "",
@@ -25,9 +25,9 @@
       "source_end_sec": 161.4,
       "source_start_sec": 146.4,
       "source_type": "youtube",
-      "status": "candidate",
+      "status": "failed",
       "submitted_by": "martindavies-code",
-      "updated_at": "2026-12-02T18:06:47Z",
+      "updated_at": "2026-12-02T18:08:54Z",
       "video_id": "pAwEz1suVUI"
     },
     {
