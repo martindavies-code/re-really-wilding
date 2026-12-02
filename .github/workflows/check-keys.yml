@@ -1,0 +1,35 @@
+name: Check keys
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
+      GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+    steps:
+      - name: Probe each API with one free, read-only call (prints HTTP status only)
+        shell: bash
+        run: |
+          set +e
+          fail=0
+          check() {
+            name="$1"; shift
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$@")
+            if [ "$code" = "200" ]; then echo "OK   $name (HTTP $code)"; else echo "FAIL $name (HTTP $code)"; fail=1; fi
+          }
+          [ -n "$YOUTUBE_API_KEY" ] || { echo "FAIL YOUTUBE_API_KEY is not set"; fail=1; }
+          [ -n "$GEMINI_API_KEY" ] || { echo "FAIL GEMINI_API_KEY is not set"; fail=1; }
+          [ -n "$GIPHY_API_KEY" ] || { echo "FAIL GIPHY_API_KEY is not set"; fail=1; }
+          check "YouTube Data API (videos.list, 1 quota unit)" -G "https://www.googleapis.com/youtube/v3/videos" --data-urlencode "part=id" --data-urlencode "id=dQw4w9WgXcQ" --data-urlencode "key=$YOUTUBE_API_KEY"
+          check "Gemini API (models.get $GEMINI_MODEL, no tokens used)" -H "x-goog-api-key: $GEMINI_API_KEY" "https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_MODEL"
+          check "GIPHY API (trending, limit 1, no upload)" -G "https://api.giphy.com/v1/gifs/trending" --data-urlencode "limit=1" --data-urlencode "api_key=$GIPHY_API_KEY"
+          exit $fail
