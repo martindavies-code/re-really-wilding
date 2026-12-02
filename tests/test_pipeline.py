@@ -146,7 +146,8 @@ def test_transcript_v1_mock_and_fallback(monkeypatch):
 
     video = VideoRecord(video_id="abcdefghijk", show_name="S", title="T", url="u", duration_sec=600, created_at=NOW)
     wins = propose_candidate_windows(video, None, Settings(gemini_api_key="k"))
-    assert wins == generate_fallback_windows(600)
+    assert [(w['start_sec'], w['end_sec']) for w in wins] == [(w['start_sec'], w['end_sec']) for w in generate_fallback_windows(600)]
+    assert all(w['rationale'].startswith('FALLBACK') for w in wins)
     assert 1 <= len(wins) <= 4
     for w in wins:
         assert 60 <= w["start_sec"] and w["end_sec"] <= 600 * 0.85 + 15 and w["end_sec"] - w["start_sec"] == 15

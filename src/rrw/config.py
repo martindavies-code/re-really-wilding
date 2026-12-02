@@ -25,6 +25,13 @@ class Settings(BaseModel):
     workspace_dir: Path = Path("workspace")
     shows_config_path: Path = Path("site/shows.json")
 
+    def redact(self, text: str) -> str:
+        """Remove any configured API key from text before it is logged or stored in state.json."""
+        for secret in (self.youtube_api_key, self.gemini_api_key, self.giphy_api_key):
+            if secret and len(secret) >= 8:
+                text = text.replace(secret, "***")
+        return text
+
     @property
     def state_path(self) -> Path:
         return self.workspace_dir / "state.json"

@@ -187,8 +187,10 @@ def analyse_segment_with_gemini(
     )
 
 
-def _failure_message(exc: Exception) -> str:
+def _failure_message(exc: Exception, settings: Settings | None = None) -> str:
     msg = str(exc)
+    if settings is not None:
+        msg = settings.redact(msg)
     low = msg.lower()
     if "sign in" in low or "bot" in low or "confirm you" in low:
         msg += (
@@ -253,7 +255,7 @@ def render_batch(store: StateStore, settings: Settings, limit: int = 10) -> dict
             rendered.append(clip.id)
         except Exception as exc:
             log.error("Clip %s failed: %s", clip.id, exc)
-            store.update_clip_status(clip.id, status="failed", error_message=_failure_message(exc))
+            store.update_clip_status(clip.id, status="failed", error_message=_failure_message(exc, settings))
             failed.append(clip.id)
     return {"processed": len(clips), "rendered": rendered, "failed": failed}
 

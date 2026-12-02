@@ -117,7 +117,9 @@ def _validate_windows(raw: list[CandidateWindow], duration_sec: int) -> list[dic
 def propose_candidate_windows(
     video: VideoRecord, transcript: list[dict] | None, settings: Settings
 ) -> list[dict]:
+    reason = "no transcript available" if not transcript else "GEMINI_API_KEY not set"
     if transcript and settings.gemini_api_key:
+        reason = "Gemini returned no valid windows"
         try:
             from google import genai
             from google.genai import types
@@ -147,8 +149,13 @@ def propose_candidate_windows(
             if windows:
                 return windows
         except Exception as exc:
-            log.warning("Gemini window triage failed for %s: %s", video.video_id, exc)
-    return generate_fallback_windows(video.duration_sec)
+            reason = "Gemini triage failed: " + settings.redact(str(exc))[:200]
+            log.warning("Gemini window triage failed for %s: %s", video.video_id, reason)
+    log.warning("::warning::Using evenly spaced fallback windows for %s (%s)", video.video_id, reason)
+    windows = generate_fallback_windows(video.duration_sec)
+    for w in windows:
+        w["rationale"] = f"FALLBACK (not AI-chosen): {reason}"
+    return windows
 
 
 def _youtube_client(settings: Settings):

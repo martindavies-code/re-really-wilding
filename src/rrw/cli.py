@@ -124,26 +124,37 @@ def publish(
     doc = store.load()
     approved = store.list_clips(status="approved")
     uploaded = 0
+    failures = 0
     try:
         for clip in approved:
             if live and uploaded >= max_uploads:
                 break
-            res = publish_clip_to_giphy(
-                clip, doc.videos.get(clip.video_id), settings, dry_run=not live, store=store
-            )
+            try:
+                res = publish_clip_to_giphy(
+                    clip, doc.videos.get(clip.video_id), settings, dry_run=not live, store=store
+                )
+            except GiphyRateLimitError:
+                raise
+            except Exception as exc:
+                failures += 1
+                typer.echo(f"clip {clip.id} failed: {settings.redact(str(exc))}", err=True)
+                if failures >= 3:
+                    typer.echo("Stopping after 3 failures.", err=True)
+                    break
+                continue
             typer.echo(json.dumps(res))
             if live:
                 uploaded += 1
     except GiphyRateLimitError as exc:
         typer.echo(f"Stopping: {exc}")
-    except Exception as exc:
-        raise _fail(str(exc))
     if live:
         remaining = len(store.list_clips(status="approved"))
         typer.echo(f"Uploaded {uploaded}; {remaining} clip(s) remain approved.")
     if export_tenor:
         clips = store.list_clips(statuses={"approved", "published"})
         typer.echo(json.dumps(export_tenor_staging(clips, store.load().videos, settings)))
+    if failures:
+        raise typer.Exit(code=1)
 
 
 @app.command("cleanup-raw")
@@ -196,4 +207,3 @@ def merge_state(
 
 if __name__ == "__main__":  # pragma: no cover
     app()
-

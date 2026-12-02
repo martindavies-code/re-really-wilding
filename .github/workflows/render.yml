@@ -137,6 +137,7 @@ jobs:
           esac
 
       - name: Commit and push data branch (merge-aware retry)
+        if: ${{ always() && hashFiles('workspace/state.json') != '' }}
         env:
           COMMIT_MSG: "render (${{ inputs.mode }}) triggered by @${{ inputs.triggered_by || github.actor }}"
         shell: bash
