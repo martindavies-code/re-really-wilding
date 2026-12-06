@@ -30,15 +30,29 @@
    * @returns {Blob} application/zip
    */
   function buildStoreZip(files) {
+    if (!Array.isArray(files)) throw new TypeError("files must be an array");
     var encoder = new TextEncoder();
     var stamp = dosDateTime(new Date());
     var parts = [];
     var central = [];
     var offset = 0;
+    var MAX_ZIP_BYTES = 0xffffffff;
 
     files.forEach(function (file) {
+      if (!file || typeof file.name !== "string" || !file.name) {
+        throw new TypeError("Each ZIP entry requires a non-empty name");
+      }
+      if (file.name.indexOf("..") >= 0 || file.name.charAt(0) === "/" || file.name.indexOf("\\") >= 0) {
+        throw new Error("Unsafe archive entry path: " + file.name);
+      }
+      if (!(file.data instanceof Uint8Array)) {
+        throw new TypeError("ZIP entry data must be a Uint8Array");
+      }
       var nameBytes = encoder.encode(file.name);
       var data = file.data;
+      if (offset + 30 + nameBytes.length + data.length > MAX_ZIP_BYTES) {
+        throw new RangeError("ZIP archive exceeds 4 GiB limit");
+      }
       var crc = crc32(data);
 
       var local = new DataView(new ArrayBuffer(30));

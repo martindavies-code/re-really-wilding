@@ -1,6 +1,7 @@
 import pytest
+
 from rrw.config import Settings
-from rrw.retry import retry_with_backoff, is_permanent_client_error
+from rrw.retry import is_permanent_client_error, retry_with_backoff
 
 
 class _E(Exception):
@@ -43,13 +44,32 @@ def test_redact_removes_keys():
 
 
 def test_caption_with_percent_renders(tmp_path):
-    import shutil, subprocess
+    import shutil
+    import subprocess
+
     if not shutil.which("ffmpeg"):
         pytest.skip("ffmpeg missing")
     from rrw.gif_maker import render_gif
+
     src = tmp_path / "s.mp4"
-    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=10",
-                    "-t", "2", "-pix_fmt", "yuv420p", str(src)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=10",
+            "-t",
+            "2",
+            "-pix_fmt",
+            "yuv420p",
+            str(src),
+        ],
+        check=True,
+    )
     plain, _ = render_gif(src, tmp_path / "a.gif", 0, 1.5, "")
     pct, _ = render_gif(src, tmp_path / "b.gif", 0, 1.5, "100% %{localtime} wrong")
     assert plain.read_bytes() != pct.read_bytes()  # text actually drawn, not dropped or expanded
@@ -58,7 +78,10 @@ def test_caption_with_percent_renders(tmp_path):
 def test_fallback_windows_are_marked():
     from rrw.discover import propose_candidate_windows
     from rrw.store import VideoRecord
-    v = VideoRecord(video_id="x"*11, show_name="S", title="t", url="u", duration_sec=300, created_at="now")
+
+    v = VideoRecord(
+        video_id="x" * 11, show_name="S", title="t", url="u", duration_sec=300, created_at="now"
+    )
     w = propose_candidate_windows(v, None, Settings())
     assert w and all(x["rationale"].startswith("FALLBACK") for x in w)
 
@@ -68,10 +91,14 @@ def test_youtube_bot_block_not_retried():
 
     def fn():
         calls.append(1)
-        raise RuntimeError("yt-dlp failed (exit 1): ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot.")
+        raise RuntimeError(
+            "yt-dlp failed (exit 1): ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot."
+        )
 
     try:
-        retry_with_backoff(fn, max_attempts=3, base_delay=0.01, retryable_exceptions=(RuntimeError,))
+        retry_with_backoff(
+            fn, max_attempts=3, base_delay=0.01, retryable_exceptions=(RuntimeError,)
+        )
     except RuntimeError:
         pass
     assert len(calls) == 1

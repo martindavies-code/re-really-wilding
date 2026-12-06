@@ -1,17 +1,24 @@
 """Git-backed deterministic JSON state store."""
+
 from __future__ import annotations
 
 import copy
 import json
 import os
-from datetime import datetime, timezone
+import tempfile
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .config import resolve_within
+from .errors import ClipNotFoundError, StateCorruptError
+
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class VideoRecord(BaseModel):
@@ -64,14 +71,18 @@ class StateDocument(BaseModel):
 
 
 class StateStore:
-    def __init__(self, state_path: Path):
+    def __init__(self, state_path: Path) -> None:
         self.state_path = Path(state_path)
 
     # ---- persistence -------------------------------------------------
     def load(self) -> StateDocument:
         if not self.state_path.exists():
             return StateDocument()
-        return StateDocument.model_validate_json(self.state_path.read_text(encoding="utf-8"))
+        try:
+            raw = self.state_path.read_text(encoding="utf-8")
+            return StateDocument.model_validate_json(raw)
+        except (OSError, ValueError) as exc:
+            raise StateCorruptError(f"Could not load state {self.state_path}: {exc}") from exc
 
     def save(self, doc: StateDocument) -> None:
         write_json_atomic(self.state_path, doc.model_dump(mode="json"))
@@ -178,21 +189,23 @@ class StateStore:
         clips = sorted(clips, key=lambda c: c.id)
         return clips[:limit] if limit is not None else clips
 
-    def get_status_counts(self) -> dict[str, int]:
+    def get_status_counts(self, doc: StateDocument | None = None) -> dict[str, int]:
         counts: dict[str, int] = {}
-        for c in self.load().clips:
+        loaded = doc if doc is not None else self.load()
+        for c in loaded.clips:
             counts[c.status] = counts.get(c.status, 0) + 1
         return counts
 
-    def _mutate(self, clip_id: int, **fields) -> ClipRecord:
+    def _mutate(self, clip_id: int, updater: Callable[[ClipRecord], dict[str, Any]]) -> ClipRecord:
         doc = self.load()
         for i, c in enumerate(doc.clips):
             if c.id == clip_id:
+                fields = updater(c)
                 updated = c.model_copy(update={**fields, "updated_at": utc_now()})
                 doc.clips[i] = updated
                 self.save(doc)
                 return updated
-        raise KeyError(f"Clip {clip_id} not found")
+        raise ClipNotFoundError(f"Clip {clip_id} not found")
 
     def update_clip_rendered(
         self,
@@ -210,25 +223,24 @@ class StateStore:
         show_tags: list[str],
         caption_text: str,
     ) -> ClipRecord:
-        clip = self.get_clip(clip_id)
-        if clip is None:
-            raise KeyError(f"Clip {clip_id} not found")
         return self._mutate(
             clip_id,
-            raw_clip_relpath=raw_clip_relpath,
-            raw_duration_sec=raw_duration_sec,
-            local_start_sec=local_start_sec,
-            local_end_sec=local_end_sec,
-            gif_relpath=gif_relpath,
-            file_size_bytes=file_size_bytes,
-            loop_quality_score=loop_quality_score,
-            description=description,
-            reaction_tags=list(reaction_tags),
-            show_tags=list(show_tags),
-            caption_text=caption_text,
-            render_version=clip.render_version + 1,
-            status="pending_review",
-            error_message="",
+            lambda clip: {
+                "raw_clip_relpath": raw_clip_relpath,
+                "raw_duration_sec": raw_duration_sec,
+                "local_start_sec": local_start_sec,
+                "local_end_sec": local_end_sec,
+                "gif_relpath": gif_relpath,
+                "file_size_bytes": file_size_bytes,
+                "loop_quality_score": loop_quality_score,
+                "description": description,
+                "reaction_tags": list(reaction_tags),
+                "show_tags": list(show_tags),
+                "caption_text": caption_text,
+                "render_version": clip.render_version + 1,
+                "status": "pending_review",
+                "error_message": "",
+            },
         )
 
     def update_clip_rerendered(
@@ -242,21 +254,21 @@ class StateStore:
         caption_text: str,
         reviewed_by: str = "",
     ) -> ClipRecord:
-        clip = self.get_clip(clip_id)
-        if clip is None:
-            raise KeyError(f"Clip {clip_id} not found")
-        fields: dict = dict(
-            local_start_sec=local_start_sec,
-            local_end_sec=local_end_sec,
-            gif_relpath=gif_relpath,
-            file_size_bytes=file_size_bytes,
-            caption_text=caption_text,
-            render_version=clip.render_version + 1,
-            error_message="",
-        )
-        if reviewed_by:
-            fields["reviewed_by"] = reviewed_by
-        return self._mutate(clip_id, **fields)
+        def _build(clip: ClipRecord) -> dict[str, Any]:
+            fields: dict[str, Any] = {
+                "local_start_sec": local_start_sec,
+                "local_end_sec": local_end_sec,
+                "gif_relpath": gif_relpath,
+                "file_size_bytes": file_size_bytes,
+                "caption_text": caption_text,
+                "render_version": clip.render_version + 1,
+                "error_message": "",
+            }
+            if reviewed_by:
+                fields["reviewed_by"] = reviewed_by
+            return fields
+
+        return self._mutate(clip_id, _build)
 
     def update_clip_status(
         self,
@@ -268,17 +280,20 @@ class StateStore:
         giphy_id: str | None = None,
         giphy_url: str | None = None,
     ) -> ClipRecord:
-        fields: dict = {"status": status}
-        if error_message is not None:
-            fields["error_message"] = error_message
-        if reviewed_by is not None:
-            fields["reviewed_by"] = reviewed_by
-            fields["reviewed_at"] = utc_now()
-        if giphy_id is not None:
-            fields["giphy_id"] = giphy_id
-        if giphy_url is not None:
-            fields["giphy_url"] = giphy_url
-        return self._mutate(clip_id, **fields)
+        def _build(_clip: ClipRecord) -> dict[str, Any]:
+            fields: dict[str, Any] = {"status": status}
+            if error_message is not None:
+                fields["error_message"] = error_message
+            if reviewed_by is not None:
+                fields["reviewed_by"] = reviewed_by
+                fields["reviewed_at"] = utc_now()
+            if giphy_id is not None:
+                fields["giphy_id"] = giphy_id
+            if giphy_url is not None:
+                fields["giphy_url"] = giphy_url
+            return fields
+
+        return self._mutate(clip_id, _build)
 
     def reset_failed_clips(self) -> int:
         doc = self.load()
@@ -304,7 +319,7 @@ class StateStore:
             if c.status not in {"approved", "rejected", "published"}:
                 continue
             rel = c.raw_clip_relpath or f"raw/clip_{c.id}.mp4"
-            path = Path(workspace_dir) / rel
+            path = resolve_within(workspace_dir, rel)
             if path.exists():
                 path.unlink()
                 removed.append(Path(rel).as_posix())
@@ -316,12 +331,29 @@ class StateStore:
         return removed
 
 
-def write_json_atomic(path: Path, data: dict) -> None:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+def write_json_atomic(path: Path, data: Any) -> None:
+    """Atomically write ``data`` as deterministic indented JSON with fsync."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
 
 
 # ---- three-way merge ---------------------------------------------------
@@ -336,7 +368,7 @@ HUMAN_FIELDS = (
 )
 
 
-def _content_key(clip: dict) -> tuple:
+def _content_key(clip: dict[str, Any]) -> tuple[Any, ...]:
     return (
         clip.get("video_id"),
         clip.get("source_type"),
@@ -345,7 +377,9 @@ def _content_key(clip: dict) -> tuple:
     )
 
 
-def _merge_clip(base: dict | None, ours: dict, theirs: dict) -> dict:
+def _merge_clip(
+    base: dict[str, Any] | None, ours: dict[str, Any], theirs: dict[str, Any]
+) -> dict[str, Any]:
     base = base or {}
     if ours == theirs:
         return copy.deepcopy(ours)
@@ -361,11 +395,13 @@ def _merge_clip(base: dict | None, ours: dict, theirs: dict) -> dict:
         merged["status"] = ours.get("status")
     else:
         merged["status"] = theirs.get("status", ours.get("status"))
-    merged["updated_at"] = max(ours.get("updated_at", ""), theirs.get("updated_at", ""))
+    merged["updated_at"] = max(str(ours.get("updated_at", "")), str(theirs.get("updated_at", "")))
     return merged
 
 
-def _merge_video(base: dict | None, ours: dict, theirs: dict) -> dict:
+def _merge_video(
+    base: dict[str, Any] | None, ours: dict[str, Any], theirs: dict[str, Any]
+) -> dict[str, Any]:
     if ours == theirs:
         return copy.deepcopy(ours)
     if base is not None and ours == base:
@@ -374,11 +410,11 @@ def _merge_video(base: dict | None, ours: dict, theirs: dict) -> dict:
 
 
 def merge_states(
-    base: dict,
-    ours: dict,
-    theirs: dict,
+    base: dict[str, Any],
+    ours: dict[str, Any],
+    theirs: dict[str, Any],
     workspace_dir: Path | None = None,
-) -> tuple[dict, dict[int, int]]:
+) -> tuple[dict[str, Any], dict[int, int]]:
     """Three-way merge of state documents. Never mutates inputs.
 
     ``workspace_dir`` (optional) is where ``media/`` and ``raw/`` live, so that
@@ -388,16 +424,19 @@ def merge_states(
     ours = copy.deepcopy(ours or {})
     theirs = copy.deepcopy(theirs or {})
 
-    def by_id(doc: dict) -> dict[int, dict]:
+    def by_id(doc: dict[str, Any]) -> dict[int, dict[str, Any]]:
         return {int(c["id"]): c for c in doc.get("clips", [])}
 
     b_clips, o_clips, t_clips = by_id(base), by_id(ours), by_id(theirs)
 
     all_ids = set(b_clips) | set(o_clips) | set(t_clips)
-    next_free = max(
-        [max(all_ids, default=0)]
-        + [int(d.get("next_clip_id", 1)) - 1 for d in (base, ours, theirs)]
-    ) + 1
+    next_free = (
+        max(
+            [max(all_ids, default=0)]
+            + [int(d.get("next_clip_id", 1)) - 1 for d in (base, ours, theirs)]
+        )
+        + 1
+    )
 
     mapping: dict[int, int] = {}
     for cid in sorted(o_clips):
@@ -410,42 +449,47 @@ def merge_states(
     for old, new in mapping.items():
         clip = o_clips.pop(old)
         clip["id"] = new
-        for key, ext in (("gif_relpath", "gif"), ("raw_clip_relpath", "mp4")):
-            rel = clip.get(key) or ""
+        for key in ("gif_relpath", "raw_clip_relpath"):
+            rel = str(clip.get(key) or "")
             if not rel:
                 continue
             new_rel = rel.replace(f"clip_{old}.", f"clip_{new}.")
             if workspace_dir is not None and new_rel != rel:
-                src = Path(workspace_dir) / rel
-                dst = Path(workspace_dir) / new_rel
+                src = resolve_within(workspace_dir, rel)
+                dst = resolve_within(workspace_dir, new_rel)
                 if src.exists():
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     os.replace(src, dst)
             clip[key] = new_rel
         o_clips[new] = clip
 
-    merged_clips: dict[int, dict] = {}
+    merged_clips: dict[int, dict[str, Any]] = {}
     for cid in set(o_clips) | set(t_clips):
         o, t, b = o_clips.get(cid), t_clips.get(cid), b_clips.get(cid)
         if o is not None and t is not None:
             merged_clips[cid] = _merge_clip(b, o, t)
-        else:
-            merged_clips[cid] = copy.deepcopy(o if o is not None else t)
+        elif o is not None:
+            merged_clips[cid] = copy.deepcopy(o)
+        elif t is not None:
+            merged_clips[cid] = copy.deepcopy(t)
 
-    b_vids, o_vids, t_vids = (d.get("videos", {}) for d in (base, ours, theirs))
-    merged_vids: dict[str, dict] = {}
+    b_vids = base.get("videos", {})
+    o_vids = ours.get("videos", {})
+    t_vids = theirs.get("videos", {})
+    merged_vids: dict[str, dict[str, Any]] = {}
     for vid in set(o_vids) | set(t_vids):
-        o, t = o_vids.get(vid), t_vids.get(vid)
-        if o is not None and t is not None:
-            merged_vids[vid] = _merge_video(b_vids.get(vid), o, t)
-        else:
-            merged_vids[vid] = copy.deepcopy(o if o is not None else t)
+        o_vid, t_vid = o_vids.get(vid), t_vids.get(vid)
+        if o_vid is not None and t_vid is not None:
+            merged_vids[vid] = _merge_video(b_vids.get(vid), o_vid, t_vid)
+        elif o_vid is not None:
+            merged_vids[vid] = copy.deepcopy(o_vid)
+        elif t_vid is not None:
+            merged_vids[vid] = copy.deepcopy(t_vid)
 
-    result = {
+    result: dict[str, Any] = {
         "schema_version": max(int(d.get("schema_version", 1)) for d in (base, ours, theirs)),
         "next_clip_id": max(merged_clips, default=0) + 1,
         "videos": merged_vids,
         "clips": [merged_clips[i] for i in sorted(merged_clips)],
     }
     return result, mapping
-

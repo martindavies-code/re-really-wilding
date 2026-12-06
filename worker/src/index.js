@@ -3,7 +3,7 @@
  *
  * - Signs people in with Google OAuth (authorization-code flow, server side).
  * - Only the emails in ALLOWED_EMAILS get a session.
- * - Holds the GitHub token as a secret and proxies a small allowlist of GitHub
+ * - Holds the GitHub token as a secret and proxies a strict allowlist of GitHub
  *   API calls for signed-in users, so the browser never sees the token.
  *
  * Secrets / settings (environment bindings):
@@ -16,9 +16,30 @@ export const ALLOWED_EMAILS = ["martin.davies@gmail.com", "alistair.johnston@gma
 
 const SESSION_TTL_SEC = 30 * 24 * 3600;
 const STATE_TTL_SEC = 600;
-const MAX_BODY_BYTES = 30 * 1024 * 1024;
-const REQUIRED_ENV = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "SESSION_SECRET", "GITHUB_TOKEN", "GITHUB_REPO", "SITE_URL"];
-const GITHUB_ACCEPTS = ["application/vnd.github+json", "application/vnd.github.raw+json", "application/vnd.github.raw"];
+const MAX_TOKEN_LENGTH = 4096;
+const MAX_JSON_PUT_BYTES = 5 * 1024 * 1024;
+const MAX_RAW_PUT_BYTES = 28 * 1024 * 1024;
+const OAUTH_TIMEOUT_MS = 15_000;
+const API_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 60_000;
+const REQUIRED_ENV = [
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "SESSION_SECRET",
+  "GITHUB_TOKEN",
+  "GITHUB_REPO",
+  "SITE_URL",
+];
+const GITHUB_ACCEPTS = [
+  "application/vnd.github+json",
+  "application/vnd.github.raw+json",
+  "application/vnd.github.raw",
+];
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+};
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -45,7 +66,7 @@ export async function signToken(payload, secret) {
   return `${body}.${b64urlEncode(new Uint8Array(sig))}`;
 }
 export async function verifyToken(token, secret, expectedType) {
-  if (typeof token !== "string") return null;
+  if (typeof token !== "string" || token.length === 0 || token.length > MAX_TOKEN_LENGTH) return null;
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   let ok = false;
@@ -61,12 +82,21 @@ export async function verifyToken(token, secret, expectedType) {
   } catch {
     return null;
   }
-  if (!payload || payload.typ !== expectedType || typeof payload.exp !== "number" || payload.exp < Date.now() / 1000) return null;
+  if (!payload || payload.typ !== expectedType || typeof payload.exp !== "number" || payload.exp < Date.now() / 1000) {
+    return null;
+  }
   return payload;
 }
 async function safeEqual(a, b) {
-  const [ha, hb] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(a)), crypto.subtle.digest("SHA-256", enc.encode(b))]);
-  const x = new Uint8Array(ha), y = new Uint8Array(hb);
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  if (typeof crypto.subtle.timingSafeEqual === "function") {
+    return crypto.subtle.timingSafeEqual(ha, hb);
+  }
+  const x = new Uint8Array(ha);
+  const y = new Uint8Array(hb);
   let diff = 0;
   for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
   return diff === 0;
@@ -78,12 +108,16 @@ function siteOrigin(env) {
 }
 function corsHeaders(request, env) {
   const origin = request.headers.get("origin");
-  const headers = { Vary: "Origin" };
+  const headers = { Vary: "Origin", ...SECURITY_HEADERS };
   if (origin && env.SITE_URL && origin === siteOrigin(env)) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
 }
 function json(body, status, request, env, extra) {
-  return new Response(JSON.stringify(body), {
+  const payload =
+    body && typeof body === "object" && !Array.isArray(body) && typeof body.error === "string" && !body.message
+      ? { ...body, message: body.error }
+      : body;
+  return new Response(JSON.stringify(payload), {
     status,
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...corsHeaders(request, env), ...(extra || {}) },
   });
@@ -102,9 +136,12 @@ function cookie(value, maxAge) {
 function redirectToSite(env, params, clearCookie) {
   const target = new URL(env.SITE_URL);
   target.hash = new URLSearchParams(params).toString();
-  const headers = new Headers({ Location: target.toString(), "Cache-Control": "no-store" });
+  const headers = new Headers({ Location: target.toString(), "Cache-Control": "no-store", ...SECURITY_HEADERS });
   if (clearCookie) headers.append("Set-Cookie", cookie("", 0));
   return new Response(null, { status: 302, headers });
+}
+function isTimeoutError(err) {
+  return Boolean(err && typeof err === "object" && (err.name === "TimeoutError" || err.name === "AbortError"));
 }
 
 // ---------------------------------------------------------------- auth routes
@@ -120,7 +157,7 @@ async function login(request, env, url) {
     state,
     prompt: "select_account",
   }).toString();
-  const headers = new Headers({ Location: google.toString(), "Cache-Control": "no-store" });
+  const headers = new Headers({ Location: google.toString(), "Cache-Control": "no-store", ...SECURITY_HEADERS });
   headers.append("Set-Cookie", cookie(nonce, STATE_TTL_SEC));
   return new Response(null, { status: 302, headers });
 }
@@ -136,22 +173,35 @@ async function callback(request, env, url) {
   const code = params.get("code");
   if (!code) return redirectToSite(env, { error: "no_code" }, true);
 
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      code,
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: `${url.origin}/auth/callback`,
-      grant_type: "authorization_code",
-    }).toString(),
-  });
-  if (!tokenRes.ok) return redirectToSite(env, { error: "token_exchange_failed" }, true);
-  const tokens = await tokenRes.json();
-  const infoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
-    headers: { Authorization: `Bearer ${tokens.access_token}` },
-  });
+  let tokenRes;
+  let infoRes;
+  try {
+    tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: `${url.origin}/auth/callback`,
+        grant_type: "authorization_code",
+      }).toString(),
+      signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
+    });
+    if (!tokenRes.ok) return redirectToSite(env, { error: "token_exchange_failed" }, true);
+    const tokens = await tokenRes.json();
+    if (!tokens || typeof tokens.access_token !== "string" || !tokens.access_token) {
+      return redirectToSite(env, { error: "token_exchange_failed" }, true);
+    }
+    infoRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+      signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (isTimeoutError(err)) return redirectToSite(env, { error: "upstream_timeout" }, true);
+    throw err;
+  }
+
   if (!infoRes.ok) return redirectToSite(env, { error: "userinfo_failed" }, true);
   const info = await infoRes.json();
   const email = String(info.email || "").toLowerCase();
@@ -177,21 +227,58 @@ async function requireSession(request, env) {
 }
 
 // ---------------------------------------------------------------- GitHub proxy
-const isDataRef = (b) => b && b.ref === "refs/heads/data";
+const isDataRef = (b) => Boolean(b && b.ref === "refs/heads/data");
+const isDataContentPut = (b) =>
+  Boolean(b && b.branch === "data" && typeof b.content === "string" && typeof b.message === "string");
+const isStateTree = (b) =>
+  Boolean(b && Array.isArray(b.tree) && b.tree.length > 0 && b.tree.every((e) => e && e.path === "state.json"));
+function checkDispatchBody(b, env) {
+  const defaultBranch = env.GITHUB_DEFAULT_BRANCH || "main";
+  if (!b || b.ref !== defaultBranch) return false;
+  if (b.inputs === undefined) return true;
+  if (typeof b.inputs !== "object" || b.inputs === null || Array.isArray(b.inputs)) return false;
+  const entries = Object.entries(b.inputs);
+  if (entries.length > 12) return false;
+  return entries.every(([, val]) => typeof val === "string" && val.length <= 2000);
+}
+
 const RULES = [
   { re: /^$/, methods: ["GET"] },
-  { re: /^\/contents\/(state\.json|(media|raw)\/clip_\d+\.(gif|mp4))$/, methods: ["GET", "PUT"], dataRef: true },
-  { re: /^\/git\/(blobs|trees|commits)$/, methods: ["POST"], json: true },
-  { re: /^\/git\/refs$/, methods: ["POST"], json: true, check: isDataRef },
+  { re: /^\/contents\/state\.json$/, methods: ["GET"], dataRef: true },
+  { re: /^\/contents\/state\.json$/, methods: ["PUT"], json: true, maxBytes: MAX_JSON_PUT_BYTES, check: isDataContentPut },
+  { re: /^\/contents\/media\/clip_\d+\.gif$/, methods: ["GET"], dataRef: true },
+  {
+    re: /^\/contents\/raw\/clip_\d+\.mp4$/,
+    methods: ["PUT"],
+    json: true,
+    maxBytes: MAX_RAW_PUT_BYTES,
+    timeoutMs: UPLOAD_TIMEOUT_MS,
+    check: isDataContentPut,
+  },
+  { re: /^\/git\/blobs$/, methods: ["POST"], json: true, maxBytes: MAX_JSON_PUT_BYTES },
+  { re: /^\/git\/trees$/, methods: ["POST"], json: true, maxBytes: MAX_JSON_PUT_BYTES, check: isStateTree },
+  { re: /^\/git\/commits$/, methods: ["POST"], json: true, maxBytes: MAX_JSON_PUT_BYTES },
+  { re: /^\/git\/refs$/, methods: ["POST"], json: true, maxBytes: MAX_JSON_PUT_BYTES, check: isDataRef },
   { re: /^\/actions\/runs$/, methods: ["GET"] },
-  { re: /^\/actions\/workflows\/(hunt|render|publish)\.yml\/dispatches$/, methods: ["POST"], json: true },
+  {
+    re: /^\/actions\/workflows\/(hunt|render|publish|check-keys)\.yml\/dispatches$/,
+    methods: ["POST"],
+    json: true,
+    maxBytes: MAX_JSON_PUT_BYTES,
+    check: checkDispatchBody,
+  },
 ];
 
 async function proxy(request, env, url, rest) {
-  const rule = RULES.find((r) => r.re.test(rest));
-  if (!rule) return json({ error: "Path not allowed" }, 403, request, env);
-  if (!rule.methods.includes(request.method)) return json({ error: "Method not allowed" }, 405, request, env);
-  if (Number(request.headers.get("content-length") || 0) > MAX_BODY_BYTES) return json({ error: "Body too large" }, 413, request, env);
+  const pathRules = RULES.filter((r) => r.re.test(rest));
+  if (!pathRules.length) return json({ error: "Path not allowed" }, 403, request, env);
+  const rule = pathRules.find((r) => r.methods.includes(request.method));
+  if (!rule) return json({ error: "Method not allowed" }, 405, request, env);
+
+  const maxBytes = rule.maxBytes || MAX_JSON_PUT_BYTES;
+  if (Number(request.headers.get("content-length") || 0) > maxBytes) {
+    return json({ error: "Body too large" }, 413, request, env);
+  }
 
   const query = new URLSearchParams();
   for (const [k, v] of url.searchParams) {
@@ -206,17 +293,18 @@ async function proxy(request, env, url, rest) {
 
   let body;
   if (request.method !== "GET") {
+    body = await request.text();
+    if (enc.encode(body).byteLength > maxBytes) {
+      return json({ error: "Body too large" }, 413, request, env);
+    }
     if (rule.json) {
-      body = await request.text();
       let parsed;
       try {
         parsed = JSON.parse(body);
       } catch {
         return json({ error: "Invalid JSON" }, 400, request, env);
       }
-      if (rule.check && !rule.check(parsed)) return json({ error: "Request not allowed" }, 403, request, env);
-    } else {
-      body = request.body;
+      if (rule.check && !rule.check(parsed, env)) return json({ error: "Request not allowed" }, 403, request, env);
     }
   }
 
@@ -229,11 +317,18 @@ async function proxy(request, env, url, rest) {
   };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const qs = query.toString();
-  const upstream = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}${rest}${qs ? `?${qs}` : ""}`, {
-    method: request.method,
-    headers,
-    body,
-  });
+  let upstream;
+  try {
+    upstream = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}${rest}${qs ? `?${qs}` : ""}`, {
+      method: request.method,
+      headers,
+      body,
+      signal: AbortSignal.timeout(rule.timeoutMs || API_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (isTimeoutError(err)) return json({ error: "Upstream GitHub timeout" }, 504, request, env);
+    throw err;
+  }
   const out = new Headers({ "Cache-Control": "no-store", ...corsHeaders(request, env) });
   const type = upstream.headers.get("content-type");
   if (type) out.set("Content-Type", type);
@@ -258,6 +353,13 @@ async function route(request, env) {
   }
   const missing = REQUIRED_ENV.filter((k) => !env[k]);
   if (missing.length) return json({ error: `Gateway not configured: missing ${missing.join(", ")}` }, 500, request, env);
+
+  if (request.method !== "GET") {
+    const origin = request.headers.get("origin");
+    if (origin && origin !== siteOrigin(env)) {
+      return json({ error: "Cross-origin write forbidden" }, 403, request, env);
+    }
+  }
 
   if (path === "/auth/login" && request.method === "GET") return login(request, env, url);
   if (path === "/auth/callback" && request.method === "GET") return callback(request, env, url);

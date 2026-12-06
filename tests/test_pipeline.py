@@ -28,15 +28,27 @@ NOW = "2026-01-01T00:00:00Z"
 def make_mp4(path: Path, seconds: int = 5) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i", f"testsrc=duration={seconds}:size=320x240:rate=25",
-         "-pix_fmt", "yuv420p", str(path)],
-        check=True, capture_output=True,
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=duration={seconds}:size=320x240:rate=25",
+            "-pix_fmt",
+            "yuv420p",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
     )
     return path
 
 
 def add_video(store: StateStore, vid: str = "abcdefghijk") -> VideoRecord:
-    return store.upsert_video(video_id=vid, show_name="Test Show", title="T", url=f"https://www.youtube.com/watch?v={vid}")
+    return store.upsert_video(
+        video_id=vid, show_name="Test Show", title="T", url=f"https://www.youtube.com/watch?v={vid}"
+    )
 
 
 # ---------------------------------------------------------------- 1
@@ -49,21 +61,37 @@ def test_state_store_lifecycle_and_cleanup(tmp_path):
     assert len(store.load().videos) == 1 and store.video_exists("abcdefghijk")
     assert store.get_video("nope") is None
 
-    ids = [store.insert_candidate_clip("abcdefghijk", "Test Show", i, i + 10).id for i in range(1, 6)]
+    ids = [
+        store.insert_candidate_clip("abcdefghijk", "Test Show", i, i + 10).id for i in range(1, 6)
+    ]
     assert ids == [1, 2, 3, 4, 5]
     assert store.load().next_clip_id == 6
     store.save(store.load())
     assert json.loads((ws / "state.json").read_text(encoding="utf-8"))["next_clip_id"] == 6
 
     rec = store.update_clip_rendered(
-        1, raw_clip_relpath="raw/clip_1.mp4", raw_duration_sec=10.0, local_start_sec=1.0, local_end_sec=3.0,
-        gif_relpath="media/clip_1.gif", file_size_bytes=100, loop_quality_score=8, description="d",
-        reaction_tags=["what"], show_tags=["x"], caption_text="hi",
+        1,
+        raw_clip_relpath="raw/clip_1.mp4",
+        raw_duration_sec=10.0,
+        local_start_sec=1.0,
+        local_end_sec=3.0,
+        gif_relpath="media/clip_1.gif",
+        file_size_bytes=100,
+        loop_quality_score=8,
+        description="d",
+        reaction_tags=["what"],
+        show_tags=["x"],
+        caption_text="hi",
     )
     assert rec.status == "pending_review" and rec.render_version == 1
     re = store.update_clip_rerendered(
-        1, local_start_sec=2.0, local_end_sec=4.0, gif_relpath="media/clip_1.gif", file_size_bytes=90,
-        caption_text="yo", reviewed_by="alice",
+        1,
+        local_start_sec=2.0,
+        local_end_sec=4.0,
+        gif_relpath="media/clip_1.gif",
+        file_size_bytes=90,
+        caption_text="yo",
+        reviewed_by="alice",
     )
     assert re.render_version == 2 and re.reviewed_by == "alice" and re.status == "pending_review"
 
@@ -88,7 +116,9 @@ def test_state_store_lifecycle_and_cleanup(tmp_path):
         (ws / "raw" / f"clip_{cid}.mp4").write_bytes(b"x")
         store.update_clip_status(cid, status=st)
         doc = store.load()
-        doc.clips[cid - 1] = doc.clips[cid - 1].model_copy(update={"raw_clip_relpath": f"raw/clip_{cid}.mp4"})
+        doc.clips[cid - 1] = doc.clips[cid - 1].model_copy(
+            update={"raw_clip_relpath": f"raw/clip_{cid}.mp4"}
+        )
         store.save(doc)
     removed = store.cleanup_processed_raw_files(ws)
     assert sorted(removed) == ["raw/clip_1.mp4", "raw/clip_2.mp4", "raw/clip_3.mp4"]
@@ -144,13 +174,21 @@ def test_transcript_v1_mock_and_fallback(monkeypatch):
 
     from rrw.discover import propose_candidate_windows
 
-    video = VideoRecord(video_id="abcdefghijk", show_name="S", title="T", url="u", duration_sec=600, created_at=NOW)
+    video = VideoRecord(
+        video_id="abcdefghijk", show_name="S", title="T", url="u", duration_sec=600, created_at=NOW
+    )
     wins = propose_candidate_windows(video, None, Settings(gemini_api_key="k"))
-    assert [(w['start_sec'], w['end_sec']) for w in wins] == [(w['start_sec'], w['end_sec']) for w in generate_fallback_windows(600)]
-    assert all(w['rationale'].startswith('FALLBACK') for w in wins)
+    assert [(w["start_sec"], w["end_sec"]) for w in wins] == [
+        (w["start_sec"], w["end_sec"]) for w in generate_fallback_windows(600)
+    ]
+    assert all(w["rationale"].startswith("FALLBACK") for w in wins)
     assert 1 <= len(wins) <= 4
     for w in wins:
-        assert 60 <= w["start_sec"] and w["end_sec"] <= 600 * 0.85 + 15 and w["end_sec"] - w["start_sec"] == 15
+        assert (
+            60 <= w["start_sec"]
+            and w["end_sec"] <= 600 * 0.85 + 15
+            and w["end_sec"] - w["start_sec"] == 15
+        )
 
 
 # ---------------------------------------------------------------- 4
@@ -181,13 +219,19 @@ def test_gif_maker_real_ffmpeg(tmp_path):
 
 # ---------------------------------------------------------------- 5
 def test_render_uploaded_clip_and_rerender_end_to_end(tmp_path, monkeypatch):
-    settings = Settings(workspace_dir=tmp_path, request_delay_sec=0, shows_config_path=REPO / "site" / "shows.json")
+    settings = Settings(
+        workspace_dir=tmp_path, request_delay_sec=0, shows_config_path=REPO / "site" / "shows.json"
+    )
     make_mp4(tmp_path / "raw" / "clip_1.mp4")
     store = StateStore(settings.state_path)
     add_video(store, "upload00001")
     store.insert_candidate_clip(
-        "upload00001", "Test Show", source_type="upload", raw_clip_relpath="raw/clip_1.mp4",
-        status="uploaded_pending_ai", submitted_by="bob",
+        "upload00001",
+        "Test Show",
+        source_type="upload",
+        raw_clip_relpath="raw/clip_1.mp4",
+        status="uploaded_pending_ai",
+        submitted_by="bob",
     )
 
     def no_download(*a, **k):
@@ -195,10 +239,16 @@ def test_render_uploaded_clip_and_rerender_end_to_end(tmp_path, monkeypatch):
 
     monkeypatch.setattr(extractor, "download_segment", no_download)
     monkeypatch.setattr(
-        extractor, "analyse_segment_with_gemini",
+        extractor,
+        "analyse_segment_with_gemini",
         lambda *a, **k: ClipAnalysis(
-            local_start_sec=0.5, local_end_sec=3.0, loop_quality_score=7, description="desc",
-            reaction_tags=["what", "nope"], show_tags=["test"], suggested_caption="Well then",
+            local_start_sec=0.5,
+            local_end_sec=3.0,
+            loop_quality_score=7,
+            description="desc",
+            reaction_tags=["what", "nope"],
+            show_tags=["test"],
+            suggested_caption="Well then",
         ),
     )
     result = render_batch(store, settings, limit=5)
@@ -217,10 +267,19 @@ def test_render_uploaded_clip_and_rerender_end_to_end(tmp_path, monkeypatch):
         rerender_single_clip(store, settings, 1, 1.0, 1.2, "")
 
     # failures are recorded, batch continues
-    store.insert_candidate_clip("upload00001", "Test Show", source_type="upload",
-                                raw_clip_relpath="raw/missing.mp4", status="uploaded_pending_ai")
+    store.insert_candidate_clip(
+        "upload00001",
+        "Test Show",
+        source_type="upload",
+        raw_clip_relpath="raw/missing.mp4",
+        status="uploaded_pending_ai",
+    )
     res = render_batch(store, settings)
-    assert res["failed"] == [2] and store.get_clip(2).status == "failed" and store.get_clip(2).error_message
+    assert (
+        res["failed"] == [2]
+        and store.get_clip(2).status == "failed"
+        and store.get_clip(2).error_message
+    )
 
 
 # ---------------------------------------------------------------- 6
@@ -230,9 +289,18 @@ def test_publish_dry_run_and_tenor_staging(tmp_path):
     video = add_video(store)
     store.insert_candidate_clip(video.video_id, "Test Show")
     store.update_clip_rendered(
-        1, raw_clip_relpath="raw/clip_1.mp4", raw_duration_sec=5, local_start_sec=0, local_end_sec=2,
-        gif_relpath="media/clip_1.gif", file_size_bytes=10, loop_quality_score=5, description="d",
-        reaction_tags=["Oh Dear", "what"], show_tags=["bbc", "what"], caption_text="c",
+        1,
+        raw_clip_relpath="raw/clip_1.mp4",
+        raw_duration_sec=5,
+        local_start_sec=0,
+        local_end_sec=2,
+        gif_relpath="media/clip_1.gif",
+        file_size_bytes=10,
+        loop_quality_score=5,
+        description="d",
+        reaction_tags=["Oh Dear", "what"],
+        show_tags=["bbc", "what"],
+        caption_text="c",
     )
     store.update_clip_status(1, status="approved")
     (tmp_path / "media").mkdir(exist_ok=True)
@@ -261,23 +329,39 @@ def test_publish_dry_run_and_tenor_staging(tmp_path):
 # ---------------------------------------------------------------- 7
 def _clip(cid, **kw) -> dict:
     base = ClipRecord(
-        id=cid, video_id="vid", show_name="S", source_start_sec=float(cid), source_end_sec=float(cid) + 10,
-        created_at=NOW, updated_at=NOW, status="pending_review",
+        id=cid,
+        video_id="vid",
+        show_name="S",
+        source_start_sec=float(cid),
+        source_end_sec=float(cid) + 10,
+        created_at=NOW,
+        updated_at=NOW,
+        status="pending_review",
     ).model_dump(mode="json")
     base.update(kw)
     return base
 
 
 def _doc(*clips) -> dict:
-    return {"schema_version": 1, "next_clip_id": max((c["id"] for c in clips), default=0) + 1,
-            "videos": {}, "clips": list(clips)}
+    return {
+        "schema_version": 1,
+        "next_clip_id": max((c["id"] for c in clips), default=0) + 1,
+        "videos": {},
+        "clips": list(clips),
+    }
 
 
 def test_merge_states(tmp_path):
     # browser-only tag edit preserved while the job renders a different clip
     base = _doc(_clip(1), _clip(2, status="candidate"))
-    ours = _doc(_clip(1), _clip(2, status="pending_review", gif_relpath="media/clip_2.gif", file_size_bytes=5))
-    theirs = _doc(_clip(1, reaction_tags=["what"], updated_at="2026-02-01T00:00:00Z"), _clip(2, status="candidate"))
+    ours = _doc(
+        _clip(1),
+        _clip(2, status="pending_review", gif_relpath="media/clip_2.gif", file_size_bytes=5),
+    )
+    theirs = _doc(
+        _clip(1, reaction_tags=["what"], updated_at="2026-02-01T00:00:00Z"),
+        _clip(2, status="candidate"),
+    )
     snap = copy.deepcopy((base, ours, theirs))
     merged, mapping = merge_states(base, ours, theirs)
     assert (base, ours, theirs) == snap and mapping == {}
@@ -288,11 +372,28 @@ def test_merge_states(tmp_path):
 
     # both edit the same clip: human fields from theirs, machine from ours
     base = _doc(_clip(1, status="approved"))
-    ours = _doc(_clip(1, status="published", giphy_id="g1", giphy_url="u", reaction_tags=["old"], render_version=3))
-    theirs = _doc(_clip(1, status="approved", reaction_tags=["new"], caption_text="edited", reviewed_by="alice"))
+    ours = _doc(
+        _clip(
+            1,
+            status="published",
+            giphy_id="g1",
+            giphy_url="u",
+            reaction_tags=["old"],
+            render_version=3,
+        )
+    )
+    theirs = _doc(
+        _clip(
+            1, status="approved", reaction_tags=["new"], caption_text="edited", reviewed_by="alice"
+        )
+    )
     c = merge_states(base, ours, theirs)[0]["clips"][0]
     assert c["status"] == "published" and c["giphy_id"] == "g1" and c["render_version"] == 3
-    assert c["reaction_tags"] == ["new"] and c["caption_text"] == "edited" and c["reviewed_by"] == "alice"
+    assert (
+        c["reaction_tags"] == ["new"]
+        and c["caption_text"] == "edited"
+        and c["reviewed_by"] == "alice"
+    )
 
     # status only moved by the browser -> theirs
     base = _doc(_clip(1, status="pending_review"))
@@ -308,7 +409,9 @@ def test_merge_states(tmp_path):
     (ws / "media" / "clip_2.gif").write_bytes(b"ours-gif")
     (ws / "raw" / "clip_2.mp4").write_bytes(b"ours-mp4")
     base = _doc(_clip(1))
-    mine = _clip(2, video_id="job-vid", gif_relpath="media/clip_2.gif", raw_clip_relpath="raw/clip_2.mp4")
+    mine = _clip(
+        2, video_id="job-vid", gif_relpath="media/clip_2.gif", raw_clip_relpath="raw/clip_2.mp4"
+    )
     ours = _doc(_clip(1), mine)
     theirs = _doc(_clip(1), _clip(2, video_id="browser-vid"))
     snap = copy.deepcopy((base, ours, theirs))
@@ -317,7 +420,9 @@ def test_merge_states(tmp_path):
     assert mapping == {2: 3}
     by = {c["id"]: c for c in merged["clips"]}
     assert by[2]["video_id"] == "browser-vid" and by[3]["video_id"] == "job-vid"
-    assert by[3]["gif_relpath"] == "media/clip_3.gif" and by[3]["raw_clip_relpath"] == "raw/clip_3.mp4"
+    assert (
+        by[3]["gif_relpath"] == "media/clip_3.gif" and by[3]["raw_clip_relpath"] == "raw/clip_3.mp4"
+    )
     assert (ws / "media" / "clip_3.gif").read_bytes() == b"ours-gif"
     assert (ws / "raw" / "clip_3.mp4").exists() and not (ws / "media" / "clip_2.gif").exists()
     assert merged["next_clip_id"] == 4
@@ -347,11 +452,32 @@ def test_static_site_and_workflows_valid():
         assert "workflow_dispatch" in triggers
     assert "push" in (docs["deploy-pages"].get("on") or docs["deploy-pages"].get(True))
     assert docs["deploy-pages"]["concurrency"] == {"group": "pages", "cancel-in-progress": False}
-    assert docs["deploy-pages"]["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
+    assert docs["deploy-pages"]["permissions"] == {
+        "contents": "read",
+        "pages": "write",
+        "id-token": "write",
+    }
 
     expected_inputs = {
-        "hunt": {"mode", "show_name", "query", "youtube_url", "default_tags", "limit", "triggered_by"},
-        "render": {"mode", "limit", "retry_failed", "clip_id", "local_start_sec", "local_end_sec", "caption_text", "triggered_by"},
+        "hunt": {
+            "mode",
+            "show_name",
+            "query",
+            "youtube_url",
+            "default_tags",
+            "limit",
+            "triggered_by",
+        },
+        "render": {
+            "mode",
+            "limit",
+            "retry_failed",
+            "clip_id",
+            "local_start_sec",
+            "local_end_sec",
+            "caption_text",
+            "triggered_by",
+        },
         "publish": {"mode", "triggered_by"},
     }
     for n, inputs in expected_inputs.items():
@@ -362,8 +488,12 @@ def test_static_site_and_workflows_valid():
         assert d["permissions"] == {"contents": "write"}
         text = (wf_dir / f"{n}.yml").read_text(encoding="utf-8")
         assert "git pull --rebase" not in text and "--force" not in text and "push -f" not in text
-        assert "rrw merge-state" in text and "state_base.json" in text and "state_theirs.json" in text
-        assert "for attempt in 1 2 3 4 5" in text and "git clone --single-branch --branch data" in text
+        assert (
+            "rrw merge-state" in text and "state_base.json" in text and "state_theirs.json" in text
+        )
+        assert (
+            "for attempt in 1 2 3 4 5" in text and "git clone --single-branch --branch data" in text
+        )
         assert "git -C workspace push origin HEAD:data" in text
     assert "ffmpeg fonts-dejavu-core" in (wf_dir / "render.yml").read_text(encoding="utf-8")
 
@@ -377,6 +507,7 @@ def test_static_site_and_workflows_valid():
 
 def test_pages_paths_and_workflow_hardening():
     import re
+
     import yaml
 
     html = (REPO / "site" / "index.html").read_text(encoding="utf-8")
@@ -389,12 +520,19 @@ def test_pages_paths_and_workflow_hardening():
     css = (REPO / "site" / "styles.css").read_text(encoding="utf-8")
     assert not re.search(r"url\(\s*['\"]?/(?!/)", css)
     # sign-out clears only our own keys
-    assert "localStorage.clear" not in app_js and 'removeItem(LS_TOKEN)' in app_js and 'removeItem(LS_REPO)' in app_js
+    assert (
+        "localStorage.clear" not in app_js
+        and "removeItem(LS_TOKEN)" in app_js
+        and "removeItem(LS_REPO)" in app_js
+    )
 
     wf_dir = REPO / ".github" / "workflows"
     deploy = yaml.safe_load((wf_dir / "deploy-pages.yml").read_text(encoding="utf-8"))
     job = deploy["jobs"]["deploy"]
-    assert job["environment"] == {"name": "github-pages", "url": "${{ steps.deployment.outputs.page_url }}"}
+    assert job["environment"] == {
+        "name": "github-pages",
+        "url": "${{ steps.deployment.outputs.page_url }}",
+    }
     for n in ("hunt", "render", "publish"):
         d = yaml.safe_load((wf_dir / f"{n}.yml").read_text(encoding="utf-8"))
         steps = d["jobs"][n]["steps"]
@@ -419,10 +557,17 @@ def test_google_gateway_and_no_embedded_tokens():
     cfg = json.loads((REPO / "site" / "config.json").read_text(encoding="utf-8"))
     assert set(cfg) == {"apiBase", "repo"}
     js = (REPO / "site" / "app.js").read_text(encoding="utf-8")
-    assert 'S.mode === "proxy"' in js and "/auth/login" in js and "localStorage.removeItem(LS_SESSION)" in js
+    assert (
+        'S.mode === "proxy"' in js
+        and "/auth/login" in js
+        and "localStorage.removeItem(LS_SESSION)" in js
+    )
     worker_src = (REPO / "worker" / "src" / "index.js").read_text(encoding="utf-8")
-    emails = re.search(r"ALLOWED_EMAILS = \[(.*?)\]", worker_src, re.S).group(1)
-    assert sorted(re.findall(r'"([^"]+)"', emails)) == ["alistair.johnston@gmail.com", "martin.davies@gmail.com"]
+    emails = re.search(r"ALLOWED_EMAILS = \[(.*?)\]", worker_src, re.DOTALL).group(1)
+    assert sorted(re.findall(r'"([^"]+)"', emails)) == [
+        "alistair.johnston@gmail.com",
+        "martin.davies@gmail.com",
+    ]
     assert "requireSession" in worker_src and "GITHUB_TOKEN" in worker_src
     token_re = re.compile(r"(github_pat_|ghp_)[A-Za-z0-9_]{20,}")
     for folder in ("site", "worker/src", ".github"):
@@ -432,5 +577,11 @@ def test_google_gateway_and_no_embedded_tokens():
 
     node = shutil.which("node")
     if node:
-        proc = subprocess.run([node, "--test", "worker/test/worker.test.mjs"], cwd=REPO, capture_output=True, text=True)
+        proc = subprocess.run(
+            [node, "--test", "worker/test/worker.test.mjs"],
+            check=False,
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+        )
         assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]

@@ -3,109 +3,347 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Re-Really Wilding</title>
+  <title>Re-Really Wilding — Deluxe Paint Studio</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <h1>Re-Really Wilding</h1>
-    <div class="who">
-      <span id="whoami"></span>
-      <code id="repo-label"></code>
-      <button id="signout" type="button" class="btn small" hidden>Sign Out</button>
+  <a href="#canvas-heading" class="skip-link visually-hidden">Skip to clip canvas</a>
+
+  <header class="amiga-menubar">
+    <div class="menubar-left">
+      <svg class="brand-icon" viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
+        <rect x="1" y="2" width="12" height="10" fill="#ff8800" stroke="#0d1117" stroke-width="1"/>
+        <rect x="3" y="4" width="2" height="2" fill="#0055aa"/>
+        <rect x="6" y="4" width="2" height="2" fill="#1b7a3d"/>
+        <rect x="9" y="4" width="2" height="2" fill="#b5262e"/>
+        <rect x="3" y="7" width="3" height="3" fill="#ffffff"/>
+        <path d="M11 8 L15 12 L13 14 L9 10 Z" fill="#0d1117"/>
+        <rect x="13" y="12" width="2" height="2" fill="#ffffff"/>
+      </svg>
+      <h1 class="brand-title">Re-Really Wilding</h1>
+      <span id="library-readout" class="menubar-readout" hidden></span>
+    </div>
+
+    <div class="menubar-right">
+      <button id="btn-jobs" type="button" class="wb-btn" hidden>
+        <span class="job-dot" id="jobs-dot" aria-hidden="true"></span>
+        <span id="jobs-label">Jobs</span>
+      </button>
+      <button id="btn-tools-drawer" type="button" class="wb-btn primary-chip" hidden aria-expanded="false" aria-controls="toolbox-aside">
+        Tools <span id="drawer-badge" class="chip-count" hidden>0</span>
+      </button>
+      <span id="whoami" class="who-pill" hidden></span>
+      <code id="repo-label" class="repo-code" hidden></code>
+      <button id="btn-help" type="button" class="wb-btn" hidden>Guide</button>
+      <button id="signout" type="button" class="wb-btn" hidden>Sign Out</button>
     </div>
   </header>
 
-  <div id="banner" class="banner" hidden></div>
+  <div id="banner" class="wb-banner bevel-out" role="alert" hidden></div>
 
-  <main id="app" hidden>
-    <section class="activity" aria-label="GitHub Actions activity">
-      <h2>Activity</h2>
-      <ul id="runs" class="runs"></ul>
+  <main id="app" class="dp-workspace" hidden>
+    <section class="dp-window canvas-window bevel-out" aria-labelledby="canvas-heading">
+      <div class="win-titlebar active">
+        <span class="win-gadget" aria-hidden="true">■</span>
+        <h2 id="canvas-heading" tabindex="-1">Clip Canvas</h2>
+        <div class="win-actions">
+          <button id="btn-pause-gifs" type="button" class="wb-btn tiny">Pause GIFs</button>
+          <span class="win-gadget" aria-hidden="true">▫▪</span>
+        </div>
+      </div>
+
+      <nav id="tabs" class="dp-tabs" role="tablist" aria-label="Clip review stages"></nav>
+
+      <div class="canvas-filters bevel-in">
+        <label class="filter-field" for="filter-show">
+          <span>Show</span>
+          <select id="filter-show">
+            <option value="">All shows</option>
+          </select>
+        </label>
+        <label class="filter-field filter-search" for="filter-search">
+          <span>Search</span>
+          <input id="filter-search" type="search" placeholder="Tags, caption, description..." autocomplete="off">
+        </label>
+        <label class="filter-field" for="filter-sort">
+          <span>Sort</span>
+          <select id="filter-sort">
+            <option value="newest">Newest ID</option>
+            <option value="loop">Best loop score</option>
+            <option value="size">Smallest GIF</option>
+          </select>
+        </label>
+        <button id="filter-clear" type="button" class="wb-btn tiny" hidden>Clear</button>
+      </div>
+
+      <div id="grid" class="clip-grid" role="tabpanel" aria-labelledby="canvas-heading"></div>
     </section>
 
-    <details class="workbench" id="workbench">
-      <summary>Workbench</summary>
-      <div class="bench-grid">
-        <form id="f-hunt-show" class="panel">
-          <h3>Hunt configured show</h3>
-          <label>Show <select id="hs-show"></select></label>
-          <label>Limit <input id="hs-limit" type="number" min="1" max="10" value="3"></label>
-          <button class="btn primary" type="submit">Hunt YouTube</button>
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+
+    <aside id="toolbox-aside" class="dp-window toolbox-window bevel-out" aria-label="Deluxe Paint Toolbox">
+      <div class="win-titlebar">
+        <span class="win-gadget" aria-hidden="true">■</span>
+        <h2>Toolbox</h2>
+        <div class="win-actions">
+          <button id="btn-close-drawer" type="button" class="wb-btn tiny close-drawer" aria-label="Close toolbox">Close</button>
+          <span class="win-gadget" aria-hidden="true">▫▪</span>
+        </div>
+      </div>
+
+      <div class="tool-rack" role="group" aria-label="Pipeline tools">
+        <button type="button" class="tool-tile bevel-out" data-tool="hunt-show" aria-pressed="true">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <circle cx="6.5" cy="6.5" r="4" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M10 10 L14 14" stroke="currentColor" stroke-width="2"/>
+          </svg>
+          <span>Hunt Show</span>
+        </button>
+
+        <button type="button" class="tool-tile bevel-out" data-tool="hunt-url" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M6 10 L10 6 M4 8 L2 10 A2.5 2.5 0 0 0 6 14 L8 12 M8 4 L10 2 A2.5 2.5 0 0 1 14 6 L12 8" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Paste URL</span>
+        </button>
+
+        <button type="button" class="tool-tile bevel-out" data-tool="hunt-custom" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <rect x="2" y="4" width="12" height="9" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M5 1 L8 4 L11 1" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+          <span>YT Search</span>
+        </button>
+
+        <button type="button" class="tool-tile bevel-out" data-tool="upload" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M8 11 L8 2 M4.5 5.5 L8 2 L11.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M2 12 L2 14 L14 14 L14 12" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Upload</span>
+        </button>
+
+        <button type="button" class="tool-tile bevel-out" data-tool="render" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <rect x="2" y="2" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <polygon points="6,5 12,8 6,11" fill="currentColor"/>
+          </svg>
+          <span>Render <em id="tool-queue-badge" class="tool-badge">0</em></span>
+        </button>
+
+        <button type="button" class="tool-tile bevel-out" data-tool="publish" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M8 2 L13 7 L10 7 L10 13 L6 13 L6 7 L3 7 Z" fill="currentColor"/>
+          </svg>
+          <span>Publish <em id="tool-approved-badge" class="tool-badge">0</em></span>
+        </button>
+
+        <button type="button" class="tool-tile bevel-out" data-tool="tenor" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <rect x="2" y="3" width="12" height="10" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M2 6 L14 6 M6 9 L10 9" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+          <span>Tenor ZIP</span>
+        </button>
+
+        <button type="button" class="tool-tile bevel-out" data-tool="maintain" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M10 2 A4 4 0 0 0 6 7 L2 11 L5 14 L9 10 A4 4 0 0 0 14 6 L11 7 L9 5 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+          <span>Maintain</span>
+        </button>
+      </div>
+
+      <div id="tool-panels" class="tool-inspector bevel-in">
+        <form id="f-hunt-show" class="tool-pane" data-pane="hunt-show">
+          <h3>Hunt Configured Show</h3>
+          <p class="hint">Searches preset queries for a classic UK show and queues up to 4 AI-chosen windows per video.</p>
+          <label for="hs-show">Show</label>
+          <select id="hs-show"></select>
+          <label for="hs-limit">Videos to add (1–10)</label>
+          <input id="hs-limit" type="number" min="1" max="10" value="3">
+          <button class="wb-btn primary full" type="submit">Hunt YouTube</button>
         </form>
 
-        <form id="f-hunt-custom" class="panel">
-          <h3>Custom YouTube search</h3>
-          <label>Show name <input id="hc-show" type="text" value="Custom" required></label>
-          <label>Search query <input id="hc-query" type="text" required></label>
-          <label>Default tags <input id="hc-tags" type="text" placeholder="comma, separated"></label>
-          <label>Limit <input id="hc-limit" type="number" min="1" max="10" value="3"></label>
-          <button class="btn primary" type="submit">Search &amp; Hunt</button>
-        </form>
-
-        <form id="f-hunt-url" class="panel">
+        <form id="f-hunt-url" class="tool-pane" data-pane="hunt-url" hidden>
           <h3>Paste YouTube URL</h3>
-          <label>URL <input id="hu-url" type="url" required placeholder="https://www.youtube.com/watch?v=..."></label>
-          <label>Show name <input id="hu-show" type="text" value="Custom" required></label>
-          <label>Default tags <input id="hu-tags" type="text" placeholder="comma, separated"></label>
-          <button class="btn primary" type="submit">Add Video</button>
+          <p class="hint">Ingest a single YouTube video or Short without needing a keyword search.</p>
+          <label for="hu-url">YouTube URL</label>
+          <input id="hu-url" type="url" required placeholder="https://www.youtube.com/watch?v=...">
+          <label for="hu-show">Show name</label>
+          <input id="hu-show" type="text" value="Custom" required>
+          <label for="hu-tags">Default tags</label>
+          <input id="hu-tags" type="text" placeholder="bbc, 90s british tv">
+          <button class="wb-btn primary full" type="submit">Add Video</button>
         </form>
 
-        <form id="f-upload" class="panel">
-          <h3>Upload Local Video Clip (.mp4 / .webm)</h3>
-          <p class="hint">Max 20 MB. Bypasses YouTube bot blocks.</p>
-          <label>File <input id="up-file" type="file" accept=".mp4,.webm,video/mp4,video/webm" required></label>
-          <label>Show name <input id="up-show" type="text" value="Custom" required></label>
-          <label>Default tags <input id="up-tags" type="text" placeholder="comma, separated"></label>
-          <button class="btn primary" type="submit">Upload &amp; Render</button>
+        <form id="f-hunt-custom" class="tool-pane" data-pane="hunt-custom" hidden>
+          <h3>Custom YouTube Search</h3>
+          <p class="hint">Run a one-off keyword search on YouTube and queue candidates.</p>
+          <label for="hc-show">Show label</label>
+          <input id="hc-show" type="text" value="Custom" required>
+          <label for="hc-query">Search query</label>
+          <input id="hc-query" type="text" required placeholder="e.g. Knightmare Treguard clip">
+          <label for="hc-tags">Default tags</label>
+          <input id="hc-tags" type="text" placeholder="citv, 80s british tv">
+          <label for="hc-limit">Videos to add (1–10)</label>
+          <input id="hc-limit" type="number" min="1" max="10" value="3">
+          <button class="wb-btn primary full" type="submit">Search &amp; Hunt</button>
         </form>
 
-        <form id="f-render" class="panel">
-          <h3>Render queue</h3>
-          <p>Queued clips: <strong id="queue-count">0</strong></p>
-          <label>Limit <input id="rq-limit" type="number" min="1" max="10" value="5"></label>
-          <label class="inline"><input id="rq-retry" type="checkbox"> Retry Failed</label>
-          <button class="btn primary" type="submit">Render Next Batch</button>
+        <form id="f-upload" class="tool-pane" data-pane="upload" hidden>
+          <h3>Upload Local Video Clip</h3>
+          <p class="hint" id="up-hint">Max 20 MB (.mp4 or .webm). Bypasses YouTube bot checks and triggers Gemini render.</p>
+          <label id="up-dropzone" class="dropzone bevel-out" for="up-file">
+            <input id="up-file" type="file" accept=".mp4,.webm,video/mp4,video/webm" aria-describedby="up-hint" required>
+            <span id="up-file-label">Drop .mp4/.webm here or click to choose</span>
+          </label>
+          <label for="up-show">Show name</label>
+          <input id="up-show" type="text" value="Custom" required>
+          <label for="up-tags">Default tags</label>
+          <input id="up-tags" type="text" placeholder="comma, separated">
+          <button class="wb-btn primary full" type="submit">Upload &amp; Render</button>
         </form>
 
-        <div class="panel" id="p-publish">
-          <h3>Publish, export &amp; cleanup</h3>
-          <div class="stack">
-            <button id="b-tenor" class="btn" type="button">Download Tenor Pack (.zip)</button>
-            <button id="b-giphy-dry" class="btn" type="button">GIPHY Dry-Run</button>
-            <button id="b-giphy-live" class="btn warn" type="button">Publish Approved to GIPHY (Live)</button>
-            <button id="b-cleanup" class="btn" type="button">Clean Up Processed Raw MP4s</button>
+        <form id="f-render" class="tool-pane" data-pane="render" hidden>
+          <h3>Render Queue</h3>
+          <p class="hint">Queued clips waiting for Gemini + FFmpeg: <strong id="queue-count">0</strong></p>
+          <label for="rq-limit">Batch size (1–10)</label>
+          <input id="rq-limit" type="number" min="1" max="10" value="5">
+          <label class="inline-check" for="rq-retry">
+            <input id="rq-retry" type="checkbox">
+            <span>Retry failed clips first</span>
+          </label>
+          <button class="wb-btn primary full" type="submit">Render Next Batch</button>
+        </form>
+
+        <div id="p-publish" class="tool-pane" data-pane="publish" hidden>
+          <h3>Publish to GIPHY</h3>
+          <p class="hint">Portal GIPHY keys allow up to 10 uploads/day. Always preview with Dry-Run first.</p>
+          <div class="tool-stack">
+            <button id="b-giphy-dry" class="wb-btn full" type="button">GIPHY Dry-Run</button>
+            <button id="b-giphy-live" class="wb-btn warn full" type="button">Publish Approved to GIPHY (Live)</button>
+          </div>
+        </div>
+
+        <div id="p-tenor" class="tool-pane" data-pane="tenor" hidden>
+          <h3>Download Tenor Pack</h3>
+          <p class="hint">Downloads every Approved GIF with <code>manifest.json</code> and <code>tags.csv</code> for manual upload at tenor.com.</p>
+          <button id="b-tenor" class="wb-btn primary full" type="button">Download Tenor Pack (.zip)</button>
+        </div>
+
+        <div id="p-maintain" class="tool-pane" data-pane="maintain" hidden>
+          <h3>Workspace Maintenance</h3>
+          <p class="hint">Remove temporary source MP4s for reviewed clips, or verify configured API keys.</p>
+          <div class="tool-stack">
+            <button id="b-cleanup" class="wb-btn full" type="button">Clean Up Processed Raw MP4s</button>
+            <button id="b-check-keys" class="wb-btn full" type="button">Probe API Keys (Read-Only)</button>
           </div>
         </div>
       </div>
-    </details>
 
-    <nav id="tabs" class="tabs" role="tablist" aria-label="Clip status"></nav>
-    <section id="grid" class="grid" aria-live="polite"></section>
+      <div class="palette-tray" aria-label="Stage colour palette">
+        <div class="palette-label">Palette / Stage Counts</div>
+        <div id="palette-swatches" class="palette-swatches"></div>
+      </div>
+    </aside>
   </main>
 
-  <div id="gate" class="overlay" hidden>
-    <div class="modal" id="gate-google" hidden>
-      <h2>Sign in</h2>
-      <p>Sign in with an approved Google account to use Re-Really Wilding.</p>
-      <p id="gate-google-error" class="error" role="alert"></p>
-      <a id="gate-google-btn" class="btn primary" href="#">Sign in with Google</a>
+  <!-- Native Modal Dialogs -->
+  <dialog id="gate" class="dp-dialog bevel-out" closedby="none" aria-labelledby="gate-title">
+    <div class="win-titlebar active">
+      <span class="win-gadget" aria-hidden="true">■</span>
+      <h1 id="gate-title" class="dialog-h1">Workbench Sign-In</h1>
+      <span class="win-gadget" aria-hidden="true">▫▪</span>
     </div>
-    <form id="gate-form" class="modal">
-      <h2>Sign in with GitHub</h2>
-      <p>Create a <strong>fine-grained personal access token</strong> at
-        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">github.com/settings/personal-access-tokens</a>,
-        scoped <em>only to this repository</em>, with repository permissions
-        <strong>Contents: Read and write</strong> and <strong>Actions: Read and write</strong>.
-        The token is stored only in this browser's <code>localStorage</code>.</p>
-      <label>Repository (owner/repo) <input id="gate-repo" type="text" required placeholder="owner/repo" autocomplete="off"></label>
-      <label>Token <input id="gate-token" type="password" required autocomplete="off" placeholder="github_pat_..."></label>
-      <p id="gate-error" class="error" role="alert"></p>
-      <button class="btn primary" type="submit">Sign In</button>
-    </form>
-  </div>
+    <div class="dialog-body">
+      <div id="gate-google" hidden>
+        <p>Sign in with an approved Google account to open Re-Really Wilding.</p>
+        <p id="gate-google-error" class="error" role="alert"></p>
+        <a id="gate-google-btn" class="wb-btn primary full" href="#">Sign in with Google</a>
+      </div>
+      <form id="gate-form">
+        <p>Enter your repository and a fine-grained GitHub personal access token from
+          <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">github.com/settings/personal-access-tokens</a>
+          scoped to this repository with <strong>Contents: Read and write</strong> and <strong>Actions: Read and write</strong>.
+          Stored only in this browser's <code>localStorage</code>.</p>
+        <label for="gate-repo">Repository (owner/repo)</label>
+        <input id="gate-repo" type="text" required placeholder="owner/repo" autocomplete="off">
+        <label for="gate-token">Personal Access Token</label>
+        <input id="gate-token" type="password" required autocomplete="off" placeholder="github_pat_...">
+        <p id="gate-error" class="error" role="alert"></p>
+        <button class="wb-btn primary full" type="submit">Sign In</button>
+      </form>
+    </div>
+  </dialog>
 
-  <div id="toasts" class="toasts" aria-live="assertive"></div>
+  <dialog id="clip-studio" class="dp-dialog studio-dialog bevel-out" closedby="any" aria-labelledby="studio-title">
+    <div class="win-titlebar active">
+      <span class="win-gadget" aria-hidden="true">■</span>
+      <h1 id="studio-title" class="dialog-h1">Clip Studio</h1>
+      <div class="win-actions">
+        <button id="studio-prev" type="button" class="wb-btn tiny" aria-label="Previous clip">← Prev</button>
+        <button id="studio-next" type="button" class="wb-btn tiny" aria-label="Next clip">Next →</button>
+        <button id="studio-close" type="button" class="wb-btn tiny" command="close" commandfor="clip-studio">Close</button>
+      </div>
+    </div>
+    <div id="studio-body" class="dialog-body studio-body"></div>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="dp-dialog bevel-out" aria-labelledby="confirm-title">
+    <div class="win-titlebar active">
+      <span class="win-gadget" aria-hidden="true">■</span>
+      <h1 id="confirm-title" class="dialog-h1">Confirm Action</h1>
+      <span class="win-gadget" aria-hidden="true">▫▪</span>
+    </div>
+    <form method="dialog" class="dialog-body">
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="wb-btn" autofocus>Cancel</button>
+        <button type="submit" value="confirm" id="confirm-ok" class="wb-btn warn">Proceed</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="jobs-dialog" class="dp-dialog bevel-out" closedby="any" aria-labelledby="jobs-title">
+    <div class="win-titlebar active">
+      <span class="win-gadget" aria-hidden="true">■</span>
+      <h1 id="jobs-title" class="dialog-h1">GitHub Actions Runs</h1>
+      <div class="win-actions">
+        <button id="btn-refresh-runs" type="button" class="wb-btn tiny">Refresh</button>
+        <button id="jobs-close" type="button" class="wb-btn tiny" command="close" commandfor="jobs-dialog">Close</button>
+      </div>
+    </div>
+    <div class="dialog-body">
+      <ul id="runs" class="runs"></ul>
+    </div>
+  </dialog>
+
+  <dialog id="help-dialog" class="dp-dialog bevel-out" closedby="any" aria-labelledby="help-title">
+    <div class="win-titlebar active">
+      <span class="win-gadget" aria-hidden="true">■</span>
+      <h1 id="help-title" class="dialog-h1">Quick Guide &amp; Shortcuts</h1>
+      <button id="help-close" type="button" class="wb-btn tiny" command="close" commandfor="help-dialog">Close</button>
+    </div>
+    <div class="dialog-body help-body">
+      <ol>
+        <li><strong>Hunt or Upload:</strong> Pick a tool in the Toolbox to find YouTube moments or upload a local <code>.mp4</code>/<code>.webm</code>.</li>
+        <li><strong>Render:</strong> Run <em>Render Next Batch</em> so Gemini picks the looping moment and FFmpeg builds the GIF.</li>
+        <li><strong>Review &amp; Trim:</strong> Click any clip to open <em>Clip Studio</em>, refine tags, preview captions, nudge trim bounds, and Approve or Reject.</li>
+        <li><strong>Publish:</strong> Download a <em>Tenor ZIP</em> pack or run <em>GIPHY Dry-Run</em> then <em>Publish Approved to GIPHY</em>.</li>
+      </ol>
+      <h3>Keyboard Shortcuts</h3>
+      <ul>
+        <li><code>←</code> / <code>→</code> on stage tabs: switch review stages.</li>
+        <li>Inside Clip Studio (outside text inputs): <code>←</code> / <code>→</code> previous/next clip, <code>A</code> approve, <code>R</code> reject, <code>Esc</code> close.</li>
+      </ul>
+    </div>
+  </dialog>
+
+  <div id="toasts" class="toasts" role="region" aria-label="Notifications"></div>
+  <p class="visually-hidden">Screen reader status announcements</p>
+  <div id="sr-polite" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  <div id="sr-assertive" class="visually-hidden" aria-live="assertive" aria-atomic="true"></div>
 
   <script src="./zip.js"></script>
   <script src="./app.js"></script>

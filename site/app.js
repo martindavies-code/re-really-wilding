@@ -1,4 +1,4 @@
-/* Re-Really Wilding SPA. No dependencies, no build step. */
+/* Re-Really Wilding SPA — Amiga Deluxe Paint Studio. No dependencies, no build step. */
 (function () {
   "use strict";
 
@@ -9,19 +9,22 @@
   var MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   var ACTIVE_RUN_STATES = ["queued", "in_progress", "waiting", "requested", "pending"];
   var TABS = [
-    { id: "pending_review", label: "Pending Review", statuses: ["pending_review"] },
-    { id: "approved", label: "Approved", statuses: ["approved"] },
-    { id: "rejected", label: "Rejected", statuses: ["rejected"] },
-    { id: "published", label: "Published", statuses: ["published"] },
-    { id: "failed", label: "Failed", statuses: ["failed"] },
-    { id: "queued", label: "Queued (Unrendered)", statuses: ["candidate", "uploaded_pending_ai"] }
+    { id: "pending_review", label: "Review", fullLabel: "Pending Review", statuses: ["pending_review"], color: "#0055aa", lightText: false },
+    { id: "approved", label: "Approved", fullLabel: "Approved", statuses: ["approved"], color: "#1b7a3d", lightText: false },
+    { id: "rejected", label: "Rejected", fullLabel: "Rejected", statuses: ["rejected"], color: "#b5262e", lightText: false },
+    { id: "published", label: "Published", fullLabel: "Published", statuses: ["published"], color: "#4c3ca8", lightText: false },
+    { id: "failed", label: "Failed", fullLabel: "Failed", statuses: ["failed"], color: "#8f1d24", lightText: false },
+    { id: "queued", label: "Queued", fullLabel: "Queued (Unrendered)", statuses: ["candidate", "uploaded_pending_ai"], color: "#ff8800", lightText: true }
   ];
 
   var S = {
     token: "", repo: "", me: null, mode: "pat", apiBase: "", session: "", configRepo: "", defaultBranch: "main",
-    state: emptyState(), sha: null, stateMissing: false, stateText: "",
-    tab: "pending_review", shows: [], runs: [], activeRunIds: {},
-    drafts: {}, gifs: {}, pollUntil: 0, pollTimer: null, queue: Promise.resolve()
+    state: emptyState(), sha: null, stateMissing: false, stateText: "", lastRenderedText: "",
+    tab: "pending_review", activeTool: "hunt-show", paused: false,
+    filterShow: "", filterSearch: "", filterSort: "newest",
+    shows: [], runs: [], activeRunIds: {},
+    drafts: {}, gifs: {}, gifUrls: {}, studioClipId: null, droppedFile: null,
+    pollUntil: 0, pollTimer: null, queue: Promise.resolve()
   };
 
   // ------------------------------------------------------------ helpers
@@ -105,10 +108,39 @@
   }
   function nowIso() { return new Date().toISOString().replace(/\.\d+Z$/, "Z"); }
 
+  function announce(msg, urgent) {
+    if (typeof document.ariaNotify === "function") {
+      try { document.ariaNotify(msg); return; } catch (e) { /* fall back to live region */ }
+    }
+    var target = $(urgent ? "sr-assertive" : "sr-polite");
+    if (target) { target.textContent = ""; target.textContent = msg; }
+  }
+
   function toast(msg, kind) {
-    var el = h("div", { class: "toast " + (kind || ""), text: msg });
+    var dismiss = h("button", {
+      type: "button", class: "wb-btn tiny", "aria-label": "Dismiss notification", text: "×",
+      onclick: function () { removeToast(); }
+    });
+    var el = h("div", { class: "toast bevel-out " + (kind || "") }, h("span", { text: msg }), dismiss);
+    var timer = null;
+    function removeToast() {
+      if (timer) clearTimeout(timer);
+      el.remove();
+    }
+    if (kind !== "error") {
+      var arm = function () {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(removeToast, 5000);
+      };
+      var hold = function () { if (timer) { clearTimeout(timer); timer = null; } };
+      el.addEventListener("mouseenter", hold);
+      el.addEventListener("mouseleave", arm);
+      el.addEventListener("focusin", hold);
+      el.addEventListener("focusout", arm);
+      arm();
+    }
     $("toasts").appendChild(el);
-    setTimeout(function () { el.remove(); }, kind === "error" ? 9000 : 5000);
+    announce(msg, kind === "error");
   }
 
   function ApiError(status, message, data) { this.name = "ApiError"; this.status = status; this.message = message; this.data = data; }
@@ -123,6 +155,58 @@
     toast(err && err.message ? err.message : String(err), "error");
   }
   function guarded(fn) { return function (ev) { Promise.resolve().then(function () { return fn(ev); }).catch(report); }; }
+
+  // ------------------------------------------------------------ dialogs
+  function openModal(dialog) {
+    if (!dialog) return;
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+  }
+  function closeModal(dialog) {
+    if (!dialog) return;
+    if (typeof dialog.close === "function") {
+      if (dialog.open) dialog.close();
+    } else {
+      dialog.removeAttribute("open");
+    }
+  }
+
+  function installDialogFallbacks() {
+    if (typeof HTMLDialogElement !== "undefined" && !("closedBy" in HTMLDialogElement.prototype)) {
+      var outside = function (e, d) {
+        var r = d.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      document.querySelectorAll('dialog[closedby="any"]').forEach(function (dialog) {
+        var pressedOutside = false;
+        dialog.addEventListener("pointerdown", function (e) { pressedOutside = outside(e, dialog); });
+        dialog.addEventListener("pointerup", function (e) { if (pressedOutside && outside(e, dialog)) closeModal(dialog); });
+      });
+    }
+  }
+
+  function confirmAction(title, message, okLabel, okClass) {
+    return new Promise(function (resolve) {
+      var dialog = $("confirm-dialog");
+      $("confirm-title").textContent = title;
+      $("confirm-message").textContent = message;
+      var okBtn = $("confirm-ok");
+      okBtn.textContent = okLabel || "Proceed";
+      okBtn.className = "wb-btn " + (okClass || "warn");
+      dialog.returnValue = "";
+      function onClose() {
+        dialog.removeEventListener("close", onClose);
+        var val = dialog.returnValue;
+        dialog.returnValue = "";
+        resolve(val === "confirm");
+      }
+      dialog.addEventListener("close", onClose);
+      openModal(dialog);
+    });
+  }
 
   // ------------------------------------------------------------ GitHub API
   function repoPath() { return "/repos/" + S.repo; }
@@ -144,11 +228,15 @@
     }
     var body;
     if (opts.body !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.body); }
-    var res = await fetch(url, { method: opts.method || "GET", headers: headers, body: body, cache: "no-store" });
+    var fetchOpts = { method: opts.method || "GET", headers: headers, body: body, cache: "no-store" };
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      fetchOpts.signal = AbortSignal.timeout(opts.timeoutMs || 30000);
+    }
+    var res = await fetch(url, fetchOpts);
     if (!res.ok) {
       var data = null;
       try { data = await res.json(); } catch (e) { /* no body */ }
-      throw new ApiError(res.status, (data && data.message) || res.statusText || ("HTTP " + res.status), data);
+      throw new ApiError(res.status, (data && (data.message || data.error)) || res.statusText || ("HTTP " + res.status), data);
     }
     if (opts.as === "blob") return res.blob();
     if (opts.as === "text") return res.text();
@@ -221,46 +309,93 @@
     toast("data branch created.", "ok");
   }
 
-  // ------------------------------------------------------------ media
+  // ------------------------------------------------------------ media & pause support
+  function revokeOtherVersions(relpath, keepKey) {
+    Object.keys(S.gifUrls).forEach(function (k) {
+      if (k !== keepKey && k.indexOf(relpath + "#v") === 0) {
+        URL.revokeObjectURL(S.gifUrls[k]);
+        delete S.gifUrls[k];
+        delete S.gifs[k];
+      }
+    });
+  }
+  function revokeAllGifs() {
+    Object.keys(S.gifUrls).forEach(function (k) { URL.revokeObjectURL(S.gifUrls[k]); });
+    S.gifUrls = {};
+    S.gifs = {};
+  }
+
   function gifUrl(clip) {
     var key = clip.gif_relpath + "#v" + clip.render_version;
+    revokeOtherVersions(clip.gif_relpath, key);
     if (!S.gifs[key]) {
       var p = gh(contentPath(clip.gif_relpath) + "?ref=data", { accept: "application/vnd.github.raw+json", as: "blob" })
-        .then(function (b) { return URL.createObjectURL(new Blob([b], { type: "image/gif" })); });
+        .then(function (b) {
+          var url = URL.createObjectURL(new Blob([b], { type: "image/gif" }));
+          S.gifUrls[key] = url;
+          return url;
+        });
       S.gifs[key] = p;
       p.catch(function () { delete S.gifs[key]; });
     }
     return S.gifs[key];
   }
 
+  function renderGifInto(container, clip) {
+    container.textContent = "";
+    if (!clip.gif_relpath) {
+      container.appendChild(h("span", { class: "preview-status", text: "Not rendered yet" }));
+      return;
+    }
+    var status = h("span", { class: "preview-status", text: "Loading preview…" });
+    container.appendChild(status);
+    var load = function () {
+      gifUrl(clip).then(function (url) {
+        container.textContent = "";
+        var img = h("img", { src: url, alt: "Clip #" + clip.id + " (" + clip.show_name + ")", loading: "lazy" });
+        if (S.paused) {
+          img.addEventListener("load", function () {
+            if (!S.paused || !container.isConnected) return;
+            var canvas = document.createElement("canvas");
+            canvas.width = img.naturalWidth || 320;
+            canvas.height = img.naturalHeight || 240;
+            canvas.setAttribute("aria-label", "Paused preview of clip #" + clip.id);
+            var ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(img, 0, 0);
+              container.textContent = "";
+              container.appendChild(canvas);
+            }
+          });
+        }
+        container.appendChild(img);
+      }).catch(function (e) {
+        container.textContent = "";
+        container.appendChild(h("span", { class: "preview-status", text: "Preview failed: " + e.message }));
+      });
+    };
+    if (observer) {
+      container.__load = load;
+      observer.observe(container);
+    } else {
+      load();
+    }
+  }
+
   var observer = ("IntersectionObserver" in window) ? new IntersectionObserver(function (entries) {
     entries.forEach(function (en) {
       if (!en.isIntersecting) return;
       observer.unobserve(en.target);
-      en.target.__load();
+      if (typeof en.target.__load === "function") en.target.__load();
     });
   }, { rootMargin: "200px" }) : null;
-
-  function previewFor(clip) {
-    var box = h("div", { class: "preview" });
-    if (!clip.gif_relpath) { box.textContent = "Not rendered yet"; return box; }
-    box.textContent = "Loading preview…";
-    box.__load = function () {
-      gifUrl(clip).then(function (url) {
-        box.textContent = "";
-        box.appendChild(h("img", { src: url, alt: "Clip " + clip.id + " preview", loading: "lazy" }));
-      }).catch(function (e) { box.textContent = "Preview failed: " + e.message; });
-    };
-    if (observer) observer.observe(box); else box.__load();
-    return box;
-  }
 
   // ------------------------------------------------------------ workflows
   async function dispatch(file, inputs, label) {
     var clean = {};
     Object.keys(inputs).forEach(function (k) { clean[k] = String(inputs[k]); });
     await gh(repoPath() + "/actions/workflows/" + file + "/dispatches", { method: "POST", body: { ref: S.defaultBranch, inputs: clean } });
-    toast(label + " started. Watch the Activity bar.", "ok");
+    toast(label + " started. Watch Jobs for progress.", "ok");
     S.pollUntil = Date.now() + 45000;
     setTimeout(guarded(refreshRuns), 2500);
   }
@@ -269,39 +404,106 @@
   async function refreshRuns() {
     var data = await gh(repoPath() + "/actions/runs?per_page=8");
     S.runs = data.workflow_runs || [];
-    var nowActive = {}, finished = false;
-    S.runs.forEach(function (r) { if (ACTIVE_RUN_STATES.indexOf(r.status) >= 0) nowActive[r.id] = true; });
+    var nowActive = {}, finished = false, activeCount = 0;
+    S.runs.forEach(function (r) {
+      if (ACTIVE_RUN_STATES.indexOf(r.status) >= 0) {
+        nowActive[r.id] = true;
+        activeCount++;
+      }
+    });
     Object.keys(S.activeRunIds).forEach(function (id) { if (!nowActive[id]) finished = true; });
     S.activeRunIds = nowActive;
-    renderRuns();
+    renderRuns(activeCount);
     if (finished) {
       await loadState();
       if (S.stateText !== S.lastRenderedText) render();
     }
     clearTimeout(S.pollTimer);
-    if (Object.keys(nowActive).length || Date.now() < S.pollUntil) S.pollTimer = setTimeout(guarded(refreshRuns), 6000);
+    if (activeCount || Date.now() < S.pollUntil) S.pollTimer = setTimeout(guarded(refreshRuns), 6000);
   }
 
-  function renderRuns() {
+  function renderRuns(activeCount) {
+    var dot = $("jobs-dot"), label = $("jobs-label");
+    var latest = S.runs[0];
+    if (activeCount > 0) {
+      dot.className = "job-dot running";
+      label.textContent = "Jobs: " + activeCount + " running";
+    } else if (latest && latest.conclusion === "failure") {
+      dot.className = "job-dot failed";
+      label.textContent = "Jobs: last failed";
+    } else {
+      dot.className = "job-dot";
+      label.textContent = "Jobs: idle";
+    }
+
     var ul = $("runs");
     ul.textContent = "";
-    if (!S.runs.length) ul.appendChild(h("li", { class: "empty", text: "No workflow runs yet." }));
+    if (!S.runs.length) { ul.appendChild(h("li", { class: "attrib", text: "No workflow runs yet." })); return; }
     S.runs.forEach(function (r) {
-      var label = r.status === "completed" ? (r.conclusion || "completed") : r.status;
+      var st = r.status === "completed" ? (r.conclusion || "completed") : r.status;
+      var icon = st === "success" ? "✓ " : (st === "failure" || st === "cancelled" ? "✕ " : "● ");
       ul.appendChild(h("li", null,
-        h("strong", { text: (r.name || "workflow") + " #" + r.run_number }), " ",
-        h("span", { class: "badge " + label, text: label.replace("_", " ") }),
-        h("span", { class: "when", text: relTime(r.created_at) }),
-        h("a", { href: r.html_url, target: "_blank", rel: "noopener noreferrer", text: "View log" })
+        h("div", null,
+          h("strong", { text: (r.name || "workflow") + " #" + r.run_number }), " ",
+          h("span", { class: "badge " + st, text: icon + st.replace("_", " ") }),
+          h("div", { class: "attrib", text: relTime(r.created_at) })
+        ),
+        h("a", { class: "wb-btn tiny", href: r.html_url, target: "_blank", rel: "noopener noreferrer", text: "View log" })
       ));
     });
   }
 
-  // ------------------------------------------------------------ rendering
+  // ------------------------------------------------------------ filtering & counts
   function clipsFor(tab) {
     var set = {};
     tab.statuses.forEach(function (s) { set[s] = true; });
     return S.state.clips.filter(function (c) { return set[c.status]; });
+  }
+
+  function filteredClips(tab) {
+    var q = S.filterSearch.trim().toLowerCase();
+    var list = clipsFor(tab).filter(function (c) {
+      if (S.filterShow && c.show_name !== S.filterShow) return false;
+      if (!q) return true;
+      var hay = [
+        "#" + c.id, c.show_name, c.description, c.caption_text, c.rationale,
+        (c.reaction_tags || []).join(" "), (c.show_tags || []).join(" ")
+      ].join(" ").toLowerCase();
+      return hay.indexOf(q) >= 0;
+    }).slice();
+
+    if (S.filterSort === "loop") {
+      list.sort(function (a, b) { return (b.loop_quality_score - a.loop_quality_score) || (b.id - a.id); });
+    } else if (S.filterSort === "size") {
+      list.sort(function (a, b) { return ((a.file_size_bytes || 1e12) - (b.file_size_bytes || 1e12)) || (b.id - a.id); });
+    } else {
+      list.sort(function (a, b) { return b.id - a.id; });
+    }
+    return list;
+  }
+
+  function syncShowFilterOptions() {
+    var sel = $("filter-show"), current = S.filterShow;
+    var seen = {}, names = [];
+    S.shows.forEach(function (s) { if (!seen[s.name]) { seen[s.name] = true; names.push(s.name); } });
+    S.state.clips.forEach(function (c) { if (c.show_name && !seen[c.show_name]) { seen[c.show_name] = true; names.push(c.show_name); } });
+    names.sort();
+    sel.textContent = "";
+    sel.appendChild(h("option", { value: "", text: "All shows" }));
+    names.forEach(function (n) { sel.appendChild(h("option", { value: n, text: n })); });
+    sel.value = seen[current] ? current : "";
+    S.filterShow = sel.value;
+    $("filter-clear").hidden = !(S.filterShow || S.filterSearch || S.filterSort !== "newest");
+  }
+
+  // ------------------------------------------------------------ rendering
+  function switchTab(tabId, focusTab) {
+    S.tab = tabId;
+    render();
+    if (focusTab) {
+      var btn = $("tabs").querySelector('[data-tab="' + tabId + '"]');
+      if (btn) btn.focus();
+    }
   }
 
   function render() {
@@ -309,26 +511,95 @@
     var banner = $("banner");
     if (S.stateMissing) {
       banner.hidden = false;
-      banner.textContent = "No data branch found. Bootstrap it here, or run any Hunt/Render action once. ";
-      banner.appendChild(h("button", { class: "btn small primary", type: "button", onclick: guarded(bootstrapDataBranch), text: "Bootstrap data Branch" }));
-    } else banner.hidden = true;
+      banner.textContent = "No data branch found yet. Create it here or run any Hunt/Render action once. ";
+      banner.appendChild(h("button", { class: "wb-btn tiny primary", type: "button", onclick: guarded(bootstrapDataBranch), text: "Bootstrap data Branch" }));
+    } else {
+      banner.hidden = true;
+    }
 
+    var counts = {};
+    TABS.forEach(function (t) { counts[t.id] = clipsFor(t).length; });
+    $("library-readout").hidden = false;
+    $("library-readout").textContent = S.state.clips.length + " clips · " + counts.queued + " queued";
+    $("queue-count").textContent = String(counts.queued);
+    $("tool-queue-badge").textContent = String(counts.queued);
+    $("tool-approved-badge").textContent = String(counts.approved);
+    $("drawer-badge").textContent = String(counts.queued);
+    $("drawer-badge").hidden = counts.queued === 0;
+
+    // Tabs with roving tabindex
     var tabs = $("tabs");
     tabs.textContent = "";
     TABS.forEach(function (t) {
-      tabs.appendChild(h("button", {
-        class: "tab", role: "tab", type: "button", "aria-selected": t.id === S.tab ? "true" : "false",
-        onclick: function () { S.tab = t.id; render(); }, text: t.label + " (" + clipsFor(t).length + ")"
+      var selected = t.id === S.tab;
+      var btn = h("button", {
+        class: "tab", role: "tab", type: "button", "data-tab": t.id,
+        "aria-selected": selected ? "true" : "false",
+        tabindex: selected ? "0" : "-1",
+        onclick: function () { switchTab(t.id, false); }
+      },
+        h("span", { class: "swatch-dot", style: "background:" + t.color, "aria-hidden": "true" }),
+        t.label + " (" + counts[t.id] + ")"
+      );
+      tabs.appendChild(btn);
+    });
+
+    // DPaint Palette Swatch Bar
+    var swatches = $("palette-swatches");
+    swatches.textContent = "";
+    TABS.forEach(function (t) {
+      swatches.appendChild(h("button", {
+        type: "button",
+        class: "swatch-btn" + (t.lightText ? " light-text" : ""),
+        style: "background:" + t.color,
+        "aria-label": t.fullLabel + ": " + counts[t.id] + " clips",
+        title: t.fullLabel + " (" + counts[t.id] + ")",
+        text: String(counts[t.id]),
+        onclick: function () { switchTab(t.id, false); closeDrawer(); }
       }));
     });
-    $("queue-count").textContent = String(clipsFor(TABS[5]).length);
+
+    syncShowFilterOptions();
 
     var grid = $("grid");
     grid.textContent = "";
     var tab = TABS.filter(function (t) { return t.id === S.tab; })[0];
-    var clips = clipsFor(tab).slice().sort(function (a, b) { return b.id - a.id; });
-    if (!clips.length) grid.appendChild(h("p", { class: "empty", text: "Nothing here yet." }));
+    var clips = filteredClips(tab);
+    if (!clips.length) {
+      grid.appendChild(emptyStateFor(tab, counts));
+      return;
+    }
     clips.forEach(function (c) { grid.appendChild(card(c)); });
+  }
+
+  function emptyStateFor(tab, counts) {
+    var box = h("div", { class: "empty-state bevel-out" });
+    if (S.filterShow || S.filterSearch) {
+      box.appendChild(h("strong", { text: "No clips match the current filter." }));
+      box.appendChild(h("button", {
+        type: "button", class: "wb-btn", text: "Clear Filters",
+        onclick: function () { S.filterShow = ""; S.filterSearch = ""; S.filterSort = "newest"; $("filter-search").value = ""; $("filter-sort").value = "newest"; render(); }
+      }));
+      return box;
+    }
+    if (tab.id === "pending_review" && counts.queued > 0) {
+      box.appendChild(h("strong", { text: counts.queued + " clip(s) are queued and ready to render." }));
+      box.appendChild(h("p", { class: "attrib", text: "Run Render Next Batch so Gemini picks the looping reaction and FFmpeg creates the GIF." }));
+      box.appendChild(h("button", { type: "button", class: "wb-btn primary", text: "Open Render Tool", onclick: function () { selectTool("render"); openDrawer(); } }));
+      return box;
+    }
+    if (tab.id === "pending_review" && !S.state.clips.length) {
+      box.appendChild(h("strong", { text: "No clips in the library yet." }));
+      box.appendChild(h("p", { class: "attrib", text: "Start by hunting a classic UK TV show, pasting a YouTube URL, or uploading a local .mp4/.webm clip." }));
+      box.appendChild(h("div", { class: "card-actions" },
+        h("button", { type: "button", class: "wb-btn primary", text: "Hunt a Show", onclick: function () { selectTool("hunt-show"); openDrawer(); } }),
+        h("button", { type: "button", class: "wb-btn", text: "Paste YouTube URL", onclick: function () { selectTool("hunt-url"); openDrawer(); } }),
+        h("button", { type: "button", class: "wb-btn", text: "Upload Clip", onclick: function () { selectTool("upload"); openDrawer(); } })
+      ));
+      return box;
+    }
+    box.appendChild(h("strong", { text: "No clips in " + tab.fullLabel + "." }));
+    return box;
   }
 
   function getDraft(clip) {
@@ -337,98 +608,220 @@
       d = S.drafts[clip.id] = {
         version: clip.render_version,
         reaction: (clip.reaction_tags || []).join(", "), show: (clip.show_tags || []).join(", "),
-        caption: clip.caption_text || "", start: clip.local_start_sec, end: clip.local_end_sec
+        caption: clip.caption_text || "", start: clip.local_start_sec, end: clip.local_end_sec,
+        savedReaction: (clip.reaction_tags || []).join(", "), savedShow: (clip.show_tags || []).join(", ")
       };
     }
     return d;
   }
 
-  function numberField(clip, d, key, label) {
-    var input = h("input", { type: "number", step: "0.1", min: "0", max: String(clip.raw_duration_sec || ""), value: String(d[key]), "aria-label": label });
-    function set(v) {
-      var max = clip.raw_duration_sec || Infinity;
-      v = Math.min(Math.max(0, v), max);
-      d[key] = round1(v); input.value = String(d[key]);
-    }
-    input.addEventListener("input", function () { var v = parseFloat(input.value); if (!isNaN(v)) d[key] = v; });
-    return h("div", { class: "row" },
-      h("span", { text: label }),
-      h("button", { class: "btn small", type: "button", onclick: function () { set((parseFloat(input.value) || 0) - 0.5); }, text: "-0.5s" }),
-      input,
-      h("button", { class: "btn small", type: "button", onclick: function () { set((parseFloat(input.value) || 0) + 0.5); }, text: "+0.5s" })
-    );
+  function isDirtyTags(d) {
+    return parseTagCsv(d.reaction).join(",") !== parseTagCsv(d.savedReaction).join(",") ||
+      parseTagCsv(d.show).join(",") !== parseTagCsv(d.savedShow).join(",");
+  }
+
+  function sourceBadge(clip, video) {
+    if (clip.source_type === "upload") return h("span", { class: "badge", text: "Uploaded Clip" });
+    var sec = Math.floor(clip.source_start_sec);
+    var base = (video && video.url) || ("https://www.youtube.com/watch?v=" + encodeURIComponent(clip.video_id));
+    return h("a", {
+      class: "badge", href: base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + sec + "s",
+      target: "_blank", rel: "noopener noreferrer", text: "YouTube @" + sec + "s"
+    });
   }
 
   function card(clip) {
     var d = getDraft(clip);
     var video = S.state.videos[clip.video_id];
     var dur = clip.gif_relpath ? round1(clip.local_end_sec - clip.local_start_sec) + "s" : null;
-    var src;
-    if (clip.source_type === "upload") src = h("span", { class: "badge", text: "Uploaded Clip" });
-    else {
-      var sec = Math.floor(clip.source_start_sec);
-      var base = (video && video.url) || ("https://www.youtube.com/watch?v=" + encodeURIComponent(clip.video_id));
-      src = h("a", { class: "badge", href: base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + sec + "s", target: "_blank", rel: "noopener noreferrer", text: "YouTube @ " + sec + "s" });
-    }
     var attrib = [];
     if (clip.submitted_by) attrib.push("Added by " + clip.submitted_by);
-    if (clip.reviewed_by) attrib.push("Last edited by " + clip.reviewed_by);
+    if (clip.reviewed_by) attrib.push("Edited by " + clip.reviewed_by);
 
-    var reaction = h("input", { type: "text", value: d.reaction, "aria-label": "Reaction tags", placeholder: "shocked, what, awkward" });
-    var show = h("input", { type: "text", value: d.show, "aria-label": "Show and archive tags", placeholder: "the really wild show, bbc" });
-    var caption = h("input", { type: "text", value: d.caption, "aria-label": "Caption overlay", placeholder: "Caption overlay" });
-    reaction.addEventListener("input", function () { d.reaction = reaction.value; });
-    show.addEventListener("input", function () { d.show = show.value; });
-    caption.addEventListener("input", function () { d.caption = caption.value; });
+    var previewBtn = h("button", {
+      type: "button", class: "preview-btn bevel-in",
+      "aria-label": "Open Clip #" + clip.id + " in Clip Studio",
+      onclick: function () { openStudio(clip.id); }
+    });
+    renderGifInto(previewBtn, clip);
 
-    var el = h("article", { class: "card", "data-clip": String(clip.id) },
-      previewFor(clip),
-      h("div", null,
+    var dirty = h("span", { class: "dirty-note", text: isDirtyTags(d) ? "Unsaved tag edits" : "" });
+    var reactId = "react-" + clip.id, showId = "show-" + clip.id;
+    var reaction = h("input", { id: reactId, type: "text", value: d.reaction, placeholder: "shocked, what, awkward" });
+    var show = h("input", { id: showId, type: "text", value: d.show, placeholder: "the really wild show, bbc" });
+    var syncDirty = function () { dirty.textContent = isDirtyTags(d) ? "Unsaved tag edits" : ""; };
+    reaction.addEventListener("input", function () { d.reaction = reaction.value; syncDirty(); });
+    show.addEventListener("input", function () { d.show = show.value; syncDirty(); });
+
+    var el = h("article", { class: "card bevel-out", "data-clip": String(clip.id) },
+      previewBtn,
+      h("div", { class: "badge-row" },
+        h("span", { class: "badge st-" + clip.status, text: "#" + clip.id }),
         h("span", { class: "badge", text: clip.show_name }),
         dur ? h("span", { class: "badge", text: dur }) : null,
         clip.file_size_bytes ? h("span", { class: "badge", text: fmtBytes(clip.file_size_bytes) }) : null,
         clip.loop_quality_score ? h("span", { class: "badge", text: clip.loop_quality_score + "/10" }) : null,
-        src,
-        h("span", { class: "badge", text: "#" + clip.id })
+        sourceBadge(clip, video)
       ),
       attrib.length ? h("div", { class: "attrib", text: attrib.join(" · ") }) : null,
       clip.description ? h("div", { class: "attrib", text: clip.description }) : null
     );
 
-    if (clip.status === "failed") el.appendChild(h("div", { class: "err", text: clip.error_message || "Failed" }));
+    if (clip.status === "failed") {
+      el.appendChild(h("div", { class: "err-box", text: "✕ " + (clip.error_message || "Failed") }));
+      return el;
+    }
     if (clip.status === "candidate" || clip.status === "uploaded_pending_ai") {
       el.appendChild(h("div", { class: "attrib", text: "Waiting for Render Next Batch." + (clip.rationale ? " " + clip.rationale : "") }));
       return el;
     }
-    if (clip.status === "failed") return el;
 
-    el.appendChild(h("label", null, "Reaction tags (chat discovery)", reaction));
-    el.appendChild(h("label", null, "Show / archive tags", show));
-    el.appendChild(h("div", { class: "actions" },
-      h("button", { class: "btn small", type: "button", text: "Save Tags", onclick: guarded(function () { return saveTags(clip.id, false); }) }),
-      h("button", { class: "btn small", type: "button", text: "Copy All Tags (Tenor)", onclick: guarded(function () { return copyTags(d); }) })
-    ));
+    el.appendChild(h("label", { for: reactId }, "Reaction tags (chat discovery)", reaction));
+    el.appendChild(h("label", { for: showId }, "Show / archive tags", show));
+    el.appendChild(dirty);
 
-    if (clip.raw_clip_relpath) {
-      el.appendChild(h("label", null, "Caption overlay", caption));
-      el.appendChild(numberField(clip, d, "start", "Start"));
-      el.appendChild(numberField(clip, d, "end", "End"));
-      el.appendChild(h("button", { class: "btn small primary", type: "button", text: "Apply Trim & Caption (GitHub Action)", onclick: guarded(function () { return applyTrim(clip, d); }) }));
-    } else if (clip.status !== "published") {
-      el.appendChild(h("div", { class: "attrib", text: "Raw source removed; trim and caption are locked." }));
-    }
+    var actions = h("div", { class: "card-actions" });
+    actions.appendChild(h("button", { class: "wb-btn tiny", type: "button", text: "Save Tags", onclick: guarded(function () { return saveTags(clip.id, false); }) }));
+    actions.appendChild(h("button", { class: "wb-btn tiny", type: "button", text: "Copy Tags", onclick: guarded(function () { return copyTags(d); }) }));
+    actions.appendChild(h("button", { class: "wb-btn tiny primary", type: "button", text: clip.raw_clip_relpath ? "Trim & Caption" : "Inspect", onclick: function () { openStudio(clip.id); } }));
 
-    var actions = h("div", { class: "actions" });
     if (clip.status === "pending_review") {
-      actions.appendChild(h("button", { class: "btn ok", type: "button", text: "Approve", onclick: guarded(function () { return saveTags(clip.id, "approved"); }) }));
-      actions.appendChild(h("button", { class: "btn bad", type: "button", text: "Reject", onclick: guarded(function () { return setStatus(clip.id, "rejected"); }) }));
+      actions.appendChild(h("button", { class: "wb-btn ok", type: "button", text: "✓ Approve", onclick: guarded(function () { return saveTags(clip.id, "approved"); }) }));
+      actions.appendChild(h("button", { class: "wb-btn bad", type: "button", text: "✕ Reject", onclick: guarded(function () { return setStatus(clip.id, "rejected"); }) }));
     } else if (clip.status === "approved" || clip.status === "rejected") {
-      actions.appendChild(h("button", { class: "btn", type: "button", text: "Move Back to Pending", onclick: guarded(function () { return setStatus(clip.id, "pending_review"); }) }));
+      actions.appendChild(h("button", { class: "wb-btn", type: "button", text: "Back to Review", onclick: guarded(function () { return setStatus(clip.id, "pending_review"); }) }));
     } else if (clip.status === "published" && clip.giphy_url) {
-      actions.appendChild(h("a", { href: clip.giphy_url, target: "_blank", rel: "noopener noreferrer", text: "View on GIPHY" }));
+      actions.appendChild(h("a", { class: "wb-btn primary", href: clip.giphy_url, target: "_blank", rel: "noopener noreferrer", text: "View on GIPHY" }));
     }
     el.appendChild(actions);
     return el;
+  }
+
+  // ------------------------------------------------------------ Clip Studio Modal
+  function openStudio(clipId) {
+    S.studioClipId = clipId;
+    renderStudio();
+    openModal($("clip-studio"));
+  }
+
+  function renderStudio() {
+    var clip = findClip(S.state, S.studioClipId);
+    if (!clip) { closeModal($("clip-studio")); return; }
+    var tab = TABS.filter(function (t) { return t.id === S.tab; })[0];
+    var list = filteredClips(tab);
+    var idx = -1;
+    for (var i = 0; i < list.length; i++) { if (list[i].id === clip.id) { idx = i; break; } }
+    $("studio-prev").disabled = idx <= 0;
+    $("studio-next").disabled = idx < 0 || idx >= list.length - 1;
+    $("studio-title").textContent = "Clip Studio · #" + clip.id + " (" + clip.show_name + ")";
+
+    var d = getDraft(clip);
+    var body = $("studio-body");
+    body.textContent = "";
+
+    var stage = h("div", { class: "studio-stage bevel-in" });
+    var previewWrap = h("div", { style: "width:100%;height:100%;display:flex;align-items:center;justify-content:center;" });
+    renderGifInto(previewWrap, clip);
+    var capOverlay = h("div", { class: "caption-preview", text: d.caption });
+    stage.appendChild(previewWrap);
+    stage.appendChild(capOverlay);
+
+    var left = h("div", { class: "tool-stack" },
+      stage,
+      h("div", { class: "badge-row" },
+        h("span", { class: "badge st-" + clip.status, text: clip.status.replace("_", " ") }),
+        h("span", { class: "badge", text: round1(clip.local_end_sec - clip.local_start_sec) + "s / raw " + round1(clip.raw_duration_sec) + "s" }),
+        clip.file_size_bytes ? h("span", { class: "badge", text: fmtBytes(clip.file_size_bytes) }) : null,
+        clip.loop_quality_score ? h("span", { class: "badge", text: "Loop " + clip.loop_quality_score + "/10" }) : null
+      ),
+      clip.description ? h("p", { class: "attrib", text: clip.description }) : null
+    );
+
+    var reactIn = h("input", { id: "st-react", type: "text", value: d.reaction, placeholder: "shocked, what, awkward" });
+    var showIn = h("input", { id: "st-show", type: "text", value: d.show, placeholder: "show tags" });
+    reactIn.addEventListener("input", function () { d.reaction = reactIn.value; });
+    showIn.addEventListener("input", function () { d.show = showIn.value; });
+
+    var right = h("div", { class: "tool-stack" },
+      h("label", { for: "st-react" }, "Reaction tags", reactIn),
+      h("label", { for: "st-show" }, "Show / archive tags", showIn)
+    );
+
+    if (clip.raw_clip_relpath) {
+      var capIn = h("input", { id: "st-cap", type: "text", value: d.caption, placeholder: "Optional bottom caption" });
+      capIn.addEventListener("input", function () { d.caption = capIn.value; capOverlay.textContent = d.caption; });
+      var trimWin = h("div", { class: "trim-window" });
+      var trimBar = h("div", { class: "trim-bar", "aria-hidden": "true" }, trimWin);
+      var updateBar = function () {
+        var max = clip.raw_duration_sec || Math.max(d.end, 1);
+        var leftPct = Math.max(0, Math.min(100, (d.start / max) * 100));
+        var widthPct = Math.max(2, Math.min(100 - leftPct, ((d.end - d.start) / max) * 100));
+        trimWin.style.left = leftPct + "%";
+        trimWin.style.width = widthPct + "%";
+      };
+      updateBar();
+
+      var nudge = function (key, lbl) {
+        var inp = h("input", { id: "st-" + key, type: "number", step: "0.1", min: "0", max: String(clip.raw_duration_sec || ""), value: String(d[key]), "aria-label": lbl });
+        var set = function (v) {
+          var max = clip.raw_duration_sec || Infinity;
+          d[key] = round1(Math.min(Math.max(0, v), max));
+          inp.value = String(d[key]);
+          updateBar();
+        };
+        inp.addEventListener("input", function () { var v = parseFloat(inp.value); if (!isNaN(v)) { d[key] = v; updateBar(); } });
+        return h("div", { class: "nudge-row" },
+          h("span", { class: "attrib", text: lbl }),
+          h("button", { type: "button", class: "wb-btn tiny", text: "-0.5s", onclick: function () { set((parseFloat(inp.value) || 0) - 0.5); } }),
+          inp,
+          h("button", { type: "button", class: "wb-btn tiny", text: "+0.5s", onclick: function () { set((parseFloat(inp.value) || 0) + 0.5); } })
+        );
+      };
+
+      right.appendChild(h("label", { for: "st-cap" }, "Caption overlay (live preview on left)", capIn));
+      right.appendChild(trimBar);
+      right.appendChild(nudge("start", "Start"));
+      right.appendChild(nudge("end", "End"));
+      right.appendChild(h("button", {
+        type: "button", class: "wb-btn primary full", text: "Apply Trim & Caption (GitHub Action)",
+        onclick: guarded(function () { return applyTrim(clip, d).then(function () { closeModal($("clip-studio")); }); })
+      }));
+    } else if (clip.status !== "published") {
+      right.appendChild(h("p", { class: "attrib", text: "Raw source removed; trim and caption are locked." }));
+    }
+
+    var btns = h("div", { class: "card-actions" },
+      h("button", { type: "button", class: "wb-btn", text: "Save Tags", onclick: guarded(function () { return saveTags(clip.id, false).then(renderStudio); }) }),
+      h("button", { type: "button", class: "wb-btn", text: "Copy Tags", onclick: guarded(function () { return copyTags(d); }) })
+    );
+    if (clip.status === "pending_review") {
+      btns.appendChild(h("button", { type: "button", class: "wb-btn ok", text: "✓ Approve", onclick: guarded(function () { return saveTags(clip.id, "approved").then(stepNextOrClose); }) }));
+      btns.appendChild(h("button", { type: "button", class: "wb-btn bad", text: "✕ Reject", onclick: guarded(function () { return setStatus(clip.id, "rejected").then(stepNextOrClose); }) }));
+    } else if (clip.status === "approved" || clip.status === "rejected") {
+      btns.appendChild(h("button", { type: "button", class: "wb-btn", text: "Back to Review", onclick: guarded(function () { return setStatus(clip.id, "pending_review").then(stepNextOrClose); }) }));
+    }
+    right.appendChild(btns);
+
+    body.appendChild(h("div", { class: "studio-grid" }, left, right));
+  }
+
+  function stepNextOrClose() {
+    var tab = TABS.filter(function (t) { return t.id === S.tab; })[0];
+    var list = filteredClips(tab);
+    if (list.length) { S.studioClipId = list[0].id; renderStudio(); }
+    else closeModal($("clip-studio"));
+  }
+
+  function stepStudio(delta) {
+    var tab = TABS.filter(function (t) { return t.id === S.tab; })[0];
+    var list = filteredClips(tab);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === S.studioClipId) {
+        var next = list[i + delta];
+        if (next) { S.studioClipId = next.id; renderStudio(); }
+        return;
+      }
+    }
   }
 
   // ------------------------------------------------------------ clip actions
@@ -457,6 +850,7 @@
       c.status = status; c.reviewed_by = me(); c.reviewed_at = nowIso(); c.updated_at = nowIso();
     }, "review: " + verb + " clip #" + id + " by @" + me());
     render();
+    toast("Clip #" + id + " moved to " + status.replace("_", " ") + ".", "ok");
   }
 
   async function copyTags(d) {
@@ -466,7 +860,7 @@
       var ta = h("textarea", { style: "position:fixed;opacity:0" }); ta.value = text;
       document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
     }
-    toast("Copied " + text.split(", ").length + " tags.", "ok");
+    toast("Copied " + (text ? text.split(", ").length : 0) + " tags.", "ok");
   }
 
   async function applyTrim(clip, d) {
@@ -478,7 +872,30 @@
     }, "Re-render of clip #" + clip.id);
   }
 
-  // ------------------------------------------------------------ workbench
+  // ------------------------------------------------------------ workbench & drawer
+  function selectTool(toolId) {
+    S.activeTool = toolId;
+    document.querySelectorAll(".tool-tile").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-tool") === toolId ? "true" : "false");
+    });
+    document.querySelectorAll(".tool-pane").forEach(function (pane) {
+      pane.hidden = pane.getAttribute("data-pane") !== toolId;
+    });
+  }
+
+  function openDrawer() {
+    if (window.innerWidth >= 1024) return;
+    $("toolbox-aside").classList.add("drawer-open");
+    $("drawer-backdrop").hidden = false;
+    $("btn-tools-drawer").setAttribute("aria-expanded", "true");
+    $("btn-close-drawer").focus();
+  }
+  function closeDrawer() {
+    $("toolbox-aside").classList.remove("drawer-open");
+    $("drawer-backdrop").hidden = true;
+    $("btn-tools-drawer").setAttribute("aria-expanded", "false");
+  }
+
   function inRange(el, lo, hi, dflt) {
     var v = parseInt(el.value, 10);
     return isNaN(v) ? dflt : Math.min(hi, Math.max(lo, v));
@@ -498,8 +915,22 @@
     });
   }
 
+  function setUploadFile(file) {
+    S.droppedFile = file || null;
+    if (!file) { $("up-file-label").textContent = "Drop .mp4/.webm here or click to choose"; return; }
+    if (!/\.(mp4|webm)$/i.test(file.name)) {
+      $("up-file-label").textContent = "Invalid file type (" + file.name + ") — choose .mp4 or .webm";
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      $("up-file-label").textContent = "Too large (" + fmtBytes(file.size) + " > 20 MB)";
+      return;
+    }
+    $("up-file-label").textContent = file.name + " (" + fmtBytes(file.size) + ")";
+  }
+
   async function uploadClip() {
-    var file = $("up-file").files[0];
+    var file = $("up-file").files[0] || S.droppedFile;
     if (!file) throw new Error("Choose a file first.");
     if (!/\.(mp4|webm)$/i.test(file.name)) throw new Error("Only .mp4 or .webm files are accepted.");
     if (file.size > MAX_UPLOAD_BYTES) throw new Error("File is larger than 20 MB (" + fmtBytes(file.size) + ").");
@@ -512,6 +943,7 @@
     toast("Uploading " + fmtBytes(file.size) + "…");
     await gh(contentPath(rel), {
       method: "PUT",
+      timeoutMs: 90000,
       body: { message: "upload: clip #" + newId + " by @" + me(), content: await fileToB64(file), branch: "data" }
     });
     var vid = "upload_" + newId, ts = nowIso();
@@ -529,6 +961,7 @@
     }, "upload: register clip #" + newId + " by @" + me(), 3);
     await dispatch("render.yml", { mode: "batch", limit: "5", retry_failed: "false", triggered_by: me() }, "Render of uploaded clip #" + newId);
     $("f-upload").reset();
+    setUploadFile(null);
     $("up-show").value = show;
   }
 
@@ -558,6 +991,26 @@
   }
 
   function wireWorkbench() {
+    document.querySelectorAll(".tool-tile").forEach(function (btn) {
+      btn.addEventListener("click", function () { selectTool(btn.getAttribute("data-tool")); });
+    });
+
+    var dz = $("up-dropzone"), fileIn = $("up-file");
+    fileIn.addEventListener("change", function () { setUploadFile(fileIn.files[0]); });
+    ["dragenter", "dragover"].forEach(function (ev) {
+      dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.add("dragover"); });
+    });
+    ["dragleave", "drop"].forEach(function (ev) {
+      dz.addEventListener(ev, function (e) { e.preventDefault(); dz.classList.remove("dragover"); });
+    });
+    dz.addEventListener("drop", function (e) {
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) {
+        try { var dt = new DataTransfer(); dt.items.add(f); fileIn.files = dt.files; } catch (err) { /* fallback via S.droppedFile */ }
+        setUploadFile(f);
+      }
+    });
+
     bindForm("f-hunt-show", function () {
       return dispatch("hunt.yml", { mode: "show", show_name: $("hs-show").value, query: "", youtube_url: "", default_tags: "", limit: inRange($("hs-limit"), 1, 10, 3), triggered_by: me() }, "Hunt");
     });
@@ -573,11 +1026,85 @@
     });
     bindButton("b-tenor", downloadTenorPack);
     bindButton("b-giphy-dry", function () { return dispatch("publish.yml", { mode: "giphy_dry_run", triggered_by: me() }, "GIPHY dry run"); });
-    bindButton("b-giphy-live", function () {
-      if (!window.confirm("Upload all approved clips to GIPHY now? This cannot be undone.")) return null;
+    bindButton("b-giphy-live", async function () {
+      var approvedCount = S.state.clips.filter(function (c) { return c.status === "approved"; }).length;
+      if (!approvedCount) { toast("No approved clips to upload.", "warn"); return; }
+      var ok = await confirmAction(
+        "Publish to GIPHY",
+        "Upload up to 10 of your " + approvedCount + " approved clip(s) live to GIPHY? This cannot be undone.",
+        "Upload Live",
+        "warn"
+      );
+      if (!ok) return;
       return dispatch("publish.yml", { mode: "giphy_live", triggered_by: me() }, "GIPHY upload");
     });
-    bindButton("b-cleanup", function () { return dispatch("publish.yml", { mode: "cleanup_raw", triggered_by: me() }, "Raw MP4 cleanup"); });
+    bindButton("b-cleanup", async function () {
+      var ok = await confirmAction(
+        "Clean Up Raw MP4s",
+        "Delete raw MP4 source files for approved, rejected, and published clips from the latest commit? Trim and caption editing on those clips will be locked.",
+        "Delete Raw MP4s",
+        "warn"
+      );
+      if (!ok) return;
+      return dispatch("publish.yml", { mode: "cleanup_raw", triggered_by: me() }, "Raw MP4 cleanup");
+    });
+    bindButton("b-check-keys", function () {
+      return dispatch("check-keys.yml", {}, "API key probe");
+    });
+  }
+
+  function wireUiControls() {
+    $("btn-jobs").addEventListener("click", function () { openModal($("jobs-dialog")); });
+    $("btn-refresh-runs").addEventListener("click", guarded(refreshRuns));
+    $("btn-help").addEventListener("click", function () { openModal($("help-dialog")); });
+    $("btn-tools-drawer").addEventListener("click", openDrawer);
+    $("btn-close-drawer").addEventListener("click", closeDrawer);
+    $("drawer-backdrop").addEventListener("click", closeDrawer);
+    $("btn-pause-gifs").addEventListener("click", function () {
+      S.paused = !S.paused;
+      $("btn-pause-gifs").textContent = S.paused ? "Play GIFs" : "Pause GIFs";
+      $("btn-pause-gifs").setAttribute("aria-pressed", S.paused ? "true" : "false");
+      render();
+    });
+
+    $("filter-show").addEventListener("change", function () { S.filterShow = $("filter-show").value; render(); });
+    $("filter-search").addEventListener("input", function () { S.filterSearch = $("filter-search").value; render(); });
+    $("filter-sort").addEventListener("change", function () { S.filterSort = $("filter-sort").value; render(); });
+    $("filter-clear").addEventListener("click", function () {
+      S.filterShow = ""; S.filterSearch = ""; S.filterSort = "newest";
+      $("filter-show").value = ""; $("filter-search").value = ""; $("filter-sort").value = "newest";
+      render();
+    });
+
+    $("tabs").addEventListener("keydown", function (e) {
+      var idx = -1;
+      for (var i = 0; i < TABS.length; i++) { if (TABS[i].id === S.tab) { idx = i; break; } }
+      if (idx < 0) return;
+      if (e.key === "ArrowRight") { e.preventDefault(); switchTab(TABS[(idx + 1) % TABS.length].id, true); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); switchTab(TABS[(idx + TABS.length - 1) % TABS.length].id, true); }
+      else if (e.key === "Home") { e.preventDefault(); switchTab(TABS[0].id, true); }
+      else if (e.key === "End") { e.preventDefault(); switchTab(TABS[TABS.length - 1].id, true); }
+    });
+
+    $("studio-prev").addEventListener("click", function () { stepStudio(-1); });
+    $("studio-next").addEventListener("click", function () { stepStudio(1); });
+    $("clip-studio").addEventListener("keydown", function (e) {
+      var tag = e.target && e.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); stepStudio(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); stepStudio(1); }
+      else if ((e.key === "a" || e.key === "A") && S.studioClipId) {
+        var c = findClip(S.state, S.studioClipId);
+        if (c && c.status === "pending_review") guarded(function () { return saveTags(c.id, "approved").then(stepNextOrClose); })();
+      } else if ((e.key === "r" || e.key === "R") && S.studioClipId) {
+        var c2 = findClip(S.state, S.studioClipId);
+        if (c2 && c2.status === "pending_review") guarded(function () { return setStatus(c2.id, "rejected").then(stepNextOrClose); })();
+      }
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && $("toolbox-aside").classList.contains("drawer-open")) closeDrawer();
+    });
   }
 
   async function loadShows() {
@@ -603,12 +1130,16 @@
     localStorage.removeItem(LS_TOKEN); localStorage.removeItem(LS_REPO); localStorage.removeItem(LS_SESSION);
     S.token = ""; S.session = ""; S.me = null;
     clearTimeout(S.pollTimer);
+    revokeAllGifs();
+    $("toasts").textContent = "";
     showGate(message || "");
   }
 
   function showGate(message) {
-    $("app").hidden = true; $("signout").hidden = true; $("gate").hidden = false;
-    $("whoami").textContent = ""; $("repo-label").textContent = "";
+    $("app").hidden = true;
+    ["signout", "btn-jobs", "btn-help", "btn-tools-drawer", "whoami", "repo-label", "library-readout"].forEach(function (id) {
+      $(id).hidden = true;
+    });
     $("gate-repo").value = localStorage.getItem(LS_REPO) || detectRepo();
     $("gate-error").textContent = message || "";
     $("gate-google-error").textContent = message || "";
@@ -616,6 +1147,7 @@
     $("gate-google").hidden = !proxy;
     $("gate-form").hidden = proxy;
     if (proxy) $("gate-google-btn").setAttribute("href", S.apiBase + "/auth/login");
+    openModal($("gate"));
   }
 
   async function submitGate(ev) {
@@ -651,15 +1183,20 @@
       S.defaultBranch = info.default_branch || "main";
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { signOut("Your token was rejected (401). Please sign in again."); return; }
-      // Anything else (rate limit, network, 403/404): keep the saved token and offer a retry.
-      $("app").hidden = true; $("gate").hidden = true; $("signout").hidden = false;
+      closeModal($("gate"));
+      $("app").hidden = true; $("signout").hidden = false;
       var b = $("banner"); b.hidden = false;
-      b.textContent = "Could not reach GitHub (" + (e && e.message ? e.message : e) + "). Your saved token was kept. ";
-      b.appendChild(h("button", { class: "btn small primary", type: "button", text: "Retry", onclick: function () { b.hidden = true; start().catch(report); } }));
+      b.textContent = "Could not reach GitHub (" + (e && e.message ? e.message : e) + "). Your saved credentials were kept. ";
+      b.appendChild(h("button", { class: "wb-btn tiny primary", type: "button", text: "Retry", onclick: function () { b.hidden = true; start().catch(report); } }));
       return;
     }
-    $("gate").hidden = true; $("app").hidden = false; $("signout").hidden = false;
-    $("whoami").textContent = "@" + S.me.login; $("repo-label").textContent = S.repo;
+    closeModal($("gate"));
+    $("app").hidden = false;
+    ["signout", "btn-jobs", "btn-help", "btn-tools-drawer", "whoami", "repo-label"].forEach(function (id) {
+      $(id).hidden = false;
+    });
+    $("whoami").textContent = "@" + S.me.login;
+    $("repo-label").textContent = S.repo;
     await loadShows();
     await loadState();
     render();
@@ -687,15 +1224,18 @@
     var messages = {
       not_allowed: "That Google account is not allowed to use this site.",
       google_denied: "Google sign-in was cancelled.",
-      bad_state: "Sign-in could not be verified. Please try again."
+      bad_state: "Sign-in could not be verified. Please try again.",
+      upstream_timeout: "Google sign-in timed out. Please try again."
     };
     return messages[error] || "Sign-in failed (" + error + ").";
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    installDialogFallbacks();
     $("gate-form").addEventListener("submit", function (ev) { submitGate(ev).catch(report); });
     $("signout").addEventListener("click", function () { signOut(); });
     wireWorkbench();
+    wireUiControls();
     loadConfig().then(function () {
       var problem = captureHash();
       if (problem) { showGate(problem); return null; }

@@ -7,5 +7,11 @@ export default defineConfig({
     name: "rrw-api",
     entrypoint,
     compatibilityDate: "2026-12-03",
+    observability: {
+      enabled: true,
+      redactQueryString: true,
+      logs: { enabled: true },
+      traces: { enabled: true },
+    },
   },
 });
