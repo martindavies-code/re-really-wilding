@@ -5,6 +5,7 @@
   var API = "https://api.github.com";
   var LS_TOKEN = "rrw.token";
   var LS_REPO = "rrw.repo";
+  var LS_SESSION = "rrw.session";
   var MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   var ACTIVE_RUN_STATES = ["queued", "in_progress", "waiting", "requested", "pending"];
   var TABS = [
@@ -17,7 +18,7 @@
   ];
 
   var S = {
-    token: "", repo: "", me: null, defaultBranch: "main",
+    token: "", repo: "", me: null, mode: "pat", apiBase: "", session: "", configRepo: "", defaultBranch: "main",
     state: emptyState(), sha: null, stateMissing: false, stateText: "",
     tab: "pending_review", shows: [], runs: [], activeRunIds: {},
     drafts: {}, gifs: {}, pollUntil: 0, pollTimer: null, queue: Promise.resolve()
@@ -118,6 +119,7 @@
   function report(err) {
     if (err instanceof ConflictHandled) return;
     console.error(err);
+    if (S.mode === "proxy" && err instanceof ApiError && err.status === 401) { signOut("Your session expired. Please sign in again."); return; }
     toast(err && err.message ? err.message : String(err), "error");
   }
   function guarded(fn) { return function (ev) { Promise.resolve().then(function () { return fn(ev); }).catch(report); }; }
@@ -128,14 +130,21 @@
 
   async function gh(path, opts, token) {
     opts = opts || {};
-    var headers = {
-      "Accept": opts.accept || "application/vnd.github+json",
-      "Authorization": "Bearer " + (token || S.token),
-      "X-GitHub-Api-Version": "2022-11-28"
-    };
+    var proxied = S.mode === "proxy" && !token;
+    var headers = { "Accept": opts.accept || "application/vnd.github+json" };
+    var url;
+    if (proxied) {
+      // Google sign-in mode: the gateway holds the GitHub token; we send only our session.
+      headers["Authorization"] = "Bearer " + S.session;
+      url = path === "/user" ? S.apiBase + "/api/me" : S.apiBase + "/api/repo" + path.replace(/^\/repos\/[^/]+\/[^/]+/, "");
+    } else {
+      headers["Authorization"] = "Bearer " + (token || S.token);
+      headers["X-GitHub-Api-Version"] = "2022-11-28";
+      url = API + path;
+    }
     var body;
     if (opts.body !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(opts.body); }
-    var res = await fetch(API + path, { method: opts.method || "GET", headers: headers, body: body, cache: "no-store" });
+    var res = await fetch(url, { method: opts.method || "GET", headers: headers, body: body, cache: "no-store" });
     if (!res.ok) {
       var data = null;
       try { data = await res.json(); } catch (e) { /* no body */ }
@@ -144,7 +153,9 @@
     if (opts.as === "blob") return res.blob();
     if (opts.as === "text") return res.text();
     if (res.status === 204) return null;
-    return res.json();
+    var out = await res.json();
+    if (proxied && path === "/user") out = { login: String(out.email || "").split("@")[0] || out.name, email: out.email, name: out.name };
+    return out;
   }
 
   // ------------------------------------------------------------ state I/O
@@ -589,8 +600,8 @@
   }
 
   function signOut(message) {
-    localStorage.removeItem(LS_TOKEN); localStorage.removeItem(LS_REPO);
-    S.token = ""; S.me = null;
+    localStorage.removeItem(LS_TOKEN); localStorage.removeItem(LS_REPO); localStorage.removeItem(LS_SESSION);
+    S.token = ""; S.session = ""; S.me = null;
     clearTimeout(S.pollTimer);
     showGate(message || "");
   }
@@ -600,6 +611,11 @@
     $("whoami").textContent = ""; $("repo-label").textContent = "";
     $("gate-repo").value = localStorage.getItem(LS_REPO) || detectRepo();
     $("gate-error").textContent = message || "";
+    $("gate-google-error").textContent = message || "";
+    var proxy = S.mode === "proxy";
+    $("gate-google").hidden = !proxy;
+    $("gate-form").hidden = proxy;
+    if (proxy) $("gate-google-btn").setAttribute("href", S.apiBase + "/auth/login");
   }
 
   async function submitGate(ev) {
@@ -620,16 +636,27 @@
   }
 
   async function start() {
-    S.token = localStorage.getItem(LS_TOKEN) || ""; S.repo = localStorage.getItem(LS_REPO) || "";
-    if (!S.token || !S.repo) { showGate(); return; }
+    if (S.mode === "proxy") {
+      S.session = localStorage.getItem(LS_SESSION) || "";
+      S.repo = S.configRepo || detectRepo() || "site/repo";
+      if (!S.session) { showGate(); return; }
+    } else {
+      S.token = localStorage.getItem(LS_TOKEN) || ""; S.repo = localStorage.getItem(LS_REPO) || "";
+      if (!S.token || !S.repo) { showGate(); return; }
+    }
     try {
       S.me = await gh("/user");
       var info = await gh(repoPath());
       if (!info.permissions || !info.permissions.push) throw new ApiError(403, "No push permission on " + S.repo, null);
       S.defaultBranch = info.default_branch || "main";
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404)) { signOut("Sign-in failed: " + e.message); return; }
-      throw e;
+      if (e instanceof ApiError && e.status === 401) { signOut("Your token was rejected (401). Please sign in again."); return; }
+      // Anything else (rate limit, network, 403/404): keep the saved token and offer a retry.
+      $("app").hidden = true; $("gate").hidden = true; $("signout").hidden = false;
+      var b = $("banner"); b.hidden = false;
+      b.textContent = "Could not reach GitHub (" + (e && e.message ? e.message : e) + "). Your saved token was kept. ";
+      b.appendChild(h("button", { class: "btn small primary", type: "button", text: "Retry", onclick: function () { b.hidden = true; start().catch(report); } }));
+      return;
     }
     $("gate").hidden = true; $("app").hidden = false; $("signout").hidden = false;
     $("whoami").textContent = "@" + S.me.login; $("repo-label").textContent = S.repo;
@@ -639,10 +666,40 @@
     await refreshRuns();
   }
 
+  async function loadConfig() {
+    try {
+      var res = await fetch("./config.json", { cache: "no-store" });
+      var cfg = await res.json();
+      if (cfg.apiBase) { S.apiBase = String(cfg.apiBase).replace(/\/+$/, ""); S.mode = "proxy"; }
+      if (cfg.repo) S.configRepo = String(cfg.repo);
+    } catch (e) { /* no config: fall back to personal-access-token mode */ }
+  }
+
+  // The gateway redirects back with #session=... (or #error=...). Store it and clean the URL.
+  function captureHash() {
+    var hash = window.location.hash.replace(/^#/, "");
+    if (!hash) return "";
+    var params = new URLSearchParams(hash);
+    var session = params.get("session"), error = params.get("error");
+    if (!session && !error) return "";
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    if (session) { localStorage.setItem(LS_SESSION, session); return ""; }
+    var messages = {
+      not_allowed: "That Google account is not allowed to use this site.",
+      google_denied: "Google sign-in was cancelled.",
+      bad_state: "Sign-in could not be verified. Please try again."
+    };
+    return messages[error] || "Sign-in failed (" + error + ").";
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     $("gate-form").addEventListener("submit", function (ev) { submitGate(ev).catch(report); });
     $("signout").addEventListener("click", function () { signOut(); });
     wireWorkbench();
-    start().catch(function (e) { report(e); });
+    loadConfig().then(function () {
+      var problem = captureHash();
+      if (problem) { showGate(problem); return null; }
+      return start();
+    }).catch(function (e) { report(e); });
   });
 })();

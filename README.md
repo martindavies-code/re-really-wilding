@@ -3,7 +3,7 @@
 A multi-user human-in-the-loop pipeline for turning classic 1980s/90s UK TV clips into reaction GIFs, hosted entirely on GitHub with no external servers.
 
 - **Frontend:** static SPA in `site/`, deployed to GitHub Pages.
-- **Auth:** a fine-grained GitHub PAT kept only in the collaborator's browser `localStorage`, plus repository collaborator permissions.
+- **Auth:** Google sign-in through a small Cloudflare Worker gateway (section 3a), limited to two approved email addresses. Visitors never hold a GitHub token. If no gateway is configured, the page falls back to each person pasting their own fine-grained GitHub PAT (section 3).
 - **State and media:** orphan branch `data` holding `state.json`, `media/clip_<id>.gif` and temporary `raw/clip_<id>.mp4`.
 - **Compute:** GitHub Actions (`hunt`, `render`, `publish`) triggered from the page through the `workflow_dispatch` REST API. They run Python, `yt-dlp`, Gemini (`gemini-4-hydrogen` by default), FFmpeg and GIPHY uploads.
 
@@ -36,6 +36,37 @@ The `data` branch is created automatically by the first Hunt/Render/Publish run,
    - Repository access: **Only select repositories** → this repository.
    - Repository permissions: **Contents: Read and write** and **Actions: Read and write**.
 3. Open the Pages site, enter `owner/repo` and the token. The token is checked against `GET /user` and `GET /repos/{owner}/{repo}` (`permissions.push` must be true) and stored in `localStorage`. **Sign Out** removes it.
+
+## 3a. Google sign-in gateway (no token for visitors)
+
+Anyone with the link can open the page, but only `martin.davies@gmail.com` and `alistair.johnston@gmail.com` can sign in with Google. A Worker (`worker/`) does the Google sign-in, checks the email on **every** request, and holds the GitHub token as a secret. It forwards only a short allowlist of GitHub calls (`state.json`, `media/clip_N.gif`, `raw/clip_N.mp4` on the `data` branch, creating the `data` ref, listing runs, and dispatching `hunt`/`render`/`publish`). The browser only ever holds a signed 30-day session.
+
+> The page itself is public static HTML, so a check done in the browser alone would not be a real lock. The email check and the token live in the Worker for that reason. Do not paste a GitHub token into `site/` or `config.json`.
+
+One-time setup:
+
+1. **Google OAuth client.** In the Google Cloud console create an OAuth consent screen (user type *External*, add both emails as test users) and an **OAuth client ID** of type *Web application*. Add the authorised redirect URI `https://<your-worker-url>/auth/callback`. Scopes used: `openid email profile`.
+2. **GitHub token for the Worker.** Create a fine-grained PAT scoped to this repository only with **Contents: Read and write** and **Actions: Read and write**. It expires after at most a year; put a reminder in your calendar.
+3. **Deploy the Worker** (needs Node 22.18+ and a Cloudflare account):
+   ```bash
+   cd worker
+   npm install
+   cf auth login
+   cf deploy
+   ```
+4. **Set the Worker's settings as secrets** (`cf workers secrets --help` shows the exact command; it replaces `wrangler secret put`). Never put these in a file in the repo:
+   | Name | Value |
+   |---|---|
+   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | from step 1 |
+   | `SESSION_SECRET` | random string, e.g. `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+   | `GITHUB_TOKEN` | from step 2 |
+   | `GITHUB_REPO` | `owner/repo` |
+   | `SITE_URL` | your Pages URL, e.g. `https://<owner>.github.io/<repo>/` |
+5. **Point the site at the Worker.** Edit `site/config.json`: set `"apiBase"` to the Worker URL (no trailing slash) and `"repo"` to `owner/repo`, then push to `main`. While `apiBase` is empty the page uses the personal-token sign-in from section 3 instead.
+
+Changing who is allowed means editing `ALLOWED_EMAILS` in `worker/src/index.js` and running `cf deploy` again. Rotating `SESSION_SECRET` signs everyone out immediately. The Worker only answers browsers on the `SITE_URL` origin, so local previews on `localhost` need the token fallback.
+
+Tests: `node --test worker/test/worker.test.mjs` (also run by `pytest`).
 
 ## 4. Public vs private repositories, and local uploads
 
@@ -73,7 +104,7 @@ To preview the SPA locally: `python -m http.server -d site 8000`, open <http://l
 
 Anyone added as a collaborator has write access, and GitHub documents that any user with write access can read all repository secrets (a collaborator can edit a workflow to print them). Only add people you trust, and use API keys (Gemini, YouTube, GIPHY) that can be revoked and rotated, ideally with spending or quota limits.
 
-Also: the PAT sits in `localStorage`, so any script running on the same origin could read it. The SPA builds its UI with `textContent` (no `innerHTML`) and loads no third-party scripts. `<owner>.github.io` is shared by all your project sites, so do not host untrusted pages under the same account.
+Also: the Google session (or, in fallback mode, the PAT) sits in `localStorage`, so any script running on the same origin could read it. A stolen session works until it expires or `SESSION_SECRET` is rotated. The SPA builds its UI with `textContent` (no `innerHTML`) and loads no third-party scripts. `<owner>.github.io` is shared by all your project sites, so do not host untrusted pages under the same account.
 
 ## 7. Repository size
 

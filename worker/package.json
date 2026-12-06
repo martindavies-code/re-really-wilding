@@ -1,0 +1,15 @@
+{
+  "name": "rrw-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs",
+    "dev": "cf dev",
+    "deploy": "cf deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0-rc.8",
+    "cf": "latest",
+    "vite": "^8.4.1"
+  }
+}

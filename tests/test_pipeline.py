@@ -403,3 +403,34 @@ def test_pages_paths_and_workflow_hardening():
         text = (wf_dir / f"{n}.yml").read_text(encoding="utf-8")
         assert "git init -q -b data" in text and '"clips": []' in text
         assert "git -C workspace diff --cached --quiet" in text and "exit 0" in text
+
+
+def test_token_persists_unless_401():
+    js = (REPO / "site" / "app.js").read_text(encoding="utf-8")
+    assert "localStorage.setItem(LS_TOKEN" in js
+    assert "e.status === 401) { signOut" in js
+    assert "e.status === 403 || e.status === 404) { signOut" not in js
+
+
+def test_google_gateway_and_no_embedded_tokens():
+    import re
+    import shutil
+
+    cfg = json.loads((REPO / "site" / "config.json").read_text(encoding="utf-8"))
+    assert set(cfg) == {"apiBase", "repo"}
+    js = (REPO / "site" / "app.js").read_text(encoding="utf-8")
+    assert 'S.mode === "proxy"' in js and "/auth/login" in js and "localStorage.removeItem(LS_SESSION)" in js
+    worker_src = (REPO / "worker" / "src" / "index.js").read_text(encoding="utf-8")
+    emails = re.search(r"ALLOWED_EMAILS = \[(.*?)\]", worker_src, re.S).group(1)
+    assert sorted(re.findall(r'"([^"]+)"', emails)) == ["alistair.johnston@gmail.com", "martin.davies@gmail.com"]
+    assert "requireSession" in worker_src and "GITHUB_TOKEN" in worker_src
+    token_re = re.compile(r"(github_pat_|ghp_)[A-Za-z0-9_]{20,}")
+    for folder in ("site", "worker/src", ".github"):
+        for path in (REPO / folder).rglob("*"):
+            if path.is_file():
+                assert not token_re.search(path.read_text(encoding="utf-8", errors="ignore")), path
+
+    node = shutil.which("node")
+    if node:
+        proc = subprocess.run([node, "--test", "worker/test/worker.test.mjs"], cwd=REPO, capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
