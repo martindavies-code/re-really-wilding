@@ -6,6 +6,8 @@
   var LS_TOKEN = "rrw.token";
   var LS_REPO = "rrw.repo";
   var LS_SESSION = "rrw.session";
+  var LS_ONBOARD_HIDDEN = "rrw.onboard.hidden";
+  var LS_ONBOARD_EXPORTED = "rrw.onboard.exported";
   var MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
   var ACTIVE_RUN_STATES = ["queued", "in_progress", "waiting", "requested", "pending"];
   var TABS = [
@@ -24,6 +26,7 @@
     filterShow: "", filterSearch: "", filterSort: "newest",
     shows: [], runs: [], activeRunIds: {},
     drafts: {}, gifs: {}, gifUrls: {}, studioClipId: null, droppedFile: null,
+    onboardDismissed: false, onboardExported: false, onboardSelectedStep: null, wizardStep: 1, lastOnboardDoneCount: -1, spotlightTimer: null,
     pollUntil: 0, pollTimer: null, queue: Promise.resolve()
   };
 
@@ -141,6 +144,349 @@
     }
     $("toasts").appendChild(el);
     announce(msg, kind === "error");
+  }
+
+  function svgEl(tag, attrs, children) {
+    var el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (k) { el.setAttribute(k, String(attrs[k])); });
+    (children || []).forEach(function (c) { if (c) el.appendChild(c); });
+    return el;
+  }
+
+  function px(root, x, y, w, h, fill) {
+    root.appendChild(svgEl("rect", { x: x, y: y, width: w, height: h, fill: fill }));
+  }
+
+  function gordonHead(root, ox, oy, happy) {
+    // Ears with inner tan
+    px(root, ox + 5, oy + 3, 6, 7, "#0d1117");
+    px(root, ox + 6, oy + 4, 4, 5, "#8b5a2b");
+    px(root, ox + 7, oy + 5, 2, 3, "#d4a373");
+    px(root, ox + 21, oy + 3, 6, 7, "#0d1117");
+    px(root, ox + 22, oy + 4, 4, 5, "#8b5a2b");
+    px(root, ox + 23, oy + 5, 2, 3, "#d4a373");
+    // Hair tuft
+    px(root, ox + 12, oy + 2, 3, 3, "#8b5a2b");
+    px(root, ox + 15, oy + 1, 3, 4, "#b87a3d");
+    px(root, ox + 18, oy + 2, 2, 3, "#8b5a2b");
+    // Fluffy brown head + outline
+    px(root, ox + 6, oy + 5, 20, 19, "#0d1117");
+    px(root, ox + 7, oy + 6, 18, 17, "#8b5a2b");
+    px(root, ox + 9, oy + 7, 14, 3, "#b87a3d");
+    // Expressive eyes + glint
+    px(root, ox + 9, oy + 10, 5, 5, "#ffffff");
+    px(root, ox + 18, oy + 10, 5, 5, "#ffffff");
+    px(root, ox + 11, oy + 11, 3, 3, "#0d1117");
+    px(root, ox + 19, oy + 11, 3, 3, "#0d1117");
+    px(root, ox + 11, oy + 11, 1, 1, "#ffffff");
+    px(root, ox + 19, oy + 11, 1, 1, "#ffffff");
+    if (happy) {
+      px(root, ox + 8, oy + 15, 2, 2, "#ff8800");
+      px(root, ox + 22, oy + 15, 2, 2, "#ff8800");
+    }
+    // Muzzle + button nose + mouth
+    px(root, ox + 9, oy + 15, 14, 7, "#e6c39c");
+    px(root, ox + 14, oy + 14, 4, 3, "#0d1117");
+    px(root, ox + 15, oy + 14, 1, 1, "#aeb5bf");
+    px(root, ox + 11, oy + 18, 10, 1, "#0d1117");
+    // Signature twin buck teeth
+    px(root, ox + 13, oy + 19, 6, 4, "#0d1117");
+    px(root, ox + 13, oy + 19, 2.5, 3.5, "#ffffff");
+    px(root, ox + 16.5, oy + 19, 2.5, 3.5, "#ffffff");
+    // Amiga blue & orange CBBC scarf
+    px(root, ox + 6, oy + 24, 20, 7, "#0d1117");
+    px(root, ox + 7, oy + 25, 18, 5, "#0055aa");
+    px(root, ox + 10, oy + 25, 3, 5, "#ff8800");
+    px(root, ox + 19, oy + 25, 3, 5, "#ff8800");
+    px(root, ox + 14, oy + 26, 4, 4, "#ff8800");
+  }
+
+  function gordonAvatar() {
+    var root = svgEl("svg", { viewBox: "0 0 32 32", width: "44", height: "44", "aria-hidden": "true" });
+    px(root, 0, 29, 32, 3, "#5a381e");
+    gordonHead(root, 0, 0, true);
+    return root;
+  }
+
+  function gordonIllustration(stepId) {
+    var root = svgEl("svg", { viewBox: "0 0 48 48", width: "76", height: "76", "aria-hidden": "true" });
+    px(root, 0, 42, 48, 6, "#5a381e");
+    px(root, 0, 41, 48, 1, "#d4a373");
+    gordonHead(root, -1, 10, stepId >= 3);
+    if (stepId === 1) {
+      px(root, 27, 8, 18, 15, "#aeb5bf");
+      px(root, 29, 10, 14, 10, "#0055aa");
+      px(root, 32, 4, 2, 4, "#ffffff");
+      px(root, 38, 4, 2, 4, "#ffffff");
+      root.appendChild(svgEl("circle", { cx: "36", cy: "31", r: "6", fill: "#ff8800", stroke: "#ffffff", "stroke-width": "1.5" }));
+      px(root, 40, 35, 5, 3, "#ffffff");
+    } else if (stepId === 2) {
+      px(root, 27, 10, 18, 18, "#aeb5bf");
+      px(root, 29, 12, 14, 14, "#0d1117");
+      root.appendChild(svgEl("polygon", { points: "33,15 41,19 33,23", fill: "#ff8800" }));
+      px(root, 27, 31, 18, 4, "#ff8800");
+    } else if (stepId === 3) {
+      px(root, 28, 8, 17, 15, "#0055aa");
+      px(root, 29, 20, 15, 2, "#ffffff");
+      px(root, 29, 26, 15, 11, "#1b7a3d");
+      root.appendChild(svgEl("path", { d: "M32 32 L35 35 L41 28", fill: "none", stroke: "#ffffff", "stroke-width": "2.5" }));
+    } else {
+      px(root, 28, 25, 17, 11, "#4c3ca8");
+      px(root, 30, 27, 13, 3, "#ffffff");
+      px(root, 34, 12, 5, 11, "#ff8800");
+      root.appendChild(svgEl("polygon", { points: "36.5,5 44,13 29,13", fill: "#ff8800" }));
+    }
+    return root;
+  }
+
+  function jumpToTool(toolId, focusId) {
+    selectTool(toolId);
+    if (window.innerWidth < 1024) openDrawer();
+    var panel = $("tool-panels");
+    if (panel) {
+      panel.classList.remove("spotlight-pulse");
+      void panel.offsetWidth;
+      panel.classList.add("spotlight-pulse");
+      clearTimeout(S.spotlightTimer);
+      S.spotlightTimer = setTimeout(function () { panel.classList.remove("spotlight-pulse"); }, 1800);
+    }
+    setTimeout(function () {
+      var target = focusId ? $(focusId) : null;
+      if (target) {
+        try { target.focus(); } catch (e) { /* ignore */ }
+        if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "nearest" });
+      }
+    }, 30);
+  }
+
+  function getOnboardingModel() {
+    var clips = S.state.clips || [];
+    var total = clips.length;
+    var queued = 0, rendered = 0, pending = 0, approved = 0, published = 0;
+    clips.forEach(function (c) {
+      if (c.status === "candidate" || c.status === "uploaded_pending_ai") queued++;
+      if (c.gif_relpath) rendered++;
+      if (c.status === "pending_review") pending++;
+      if (c.status === "approved") approved++;
+      if (c.status === "published") published++;
+    });
+
+    var s1Actions = S.stateMissing
+      ? [{ label: "Bootstrap data Branch", primary: true, run: guarded(bootstrapDataBranch) }]
+      : [
+          { label: "Hunt a Show", primary: true, run: function () { jumpToTool("hunt-show", "hs-show"); } },
+          { label: "Paste URL", primary: false, run: function () { jumpToTool("hunt-url", "hu-url"); } },
+          { label: "Upload MP4", primary: false, run: function () { jumpToTool("upload", "up-file"); } }
+        ];
+
+    var s2Actions = [{
+      label: queued > 0 ? ("Open Render Queue (" + queued + ")") : "Open Render Tool",
+      primary: true,
+      run: function () { jumpToTool("render", "rq-limit"); }
+    }];
+    if (queued > 0) {
+      s2Actions.push({ label: "View Queued Tab", primary: false, run: function () { switchTab("queued", true); } });
+    }
+
+    var s3Actions = [{
+      label: pending > 0 ? "Review First Clip" : "Go to Review Tab",
+      primary: true,
+      run: function () {
+        var first = clips.filter(function (c) { return c.status === "pending_review"; })[0];
+        switchTab("pending_review", false);
+        if (first) openStudio(first.id);
+      }
+    }];
+    if (approved > 0) {
+      s3Actions.push({ label: "View Approved (" + approved + ")", primary: false, run: function () { switchTab("approved", true); } });
+    }
+
+    var s4Actions = [
+      { label: "Open Publish Tools", primary: true, run: function () { jumpToTool("publish", "b-giphy-dry"); } },
+      { label: "Tenor ZIP Pack", primary: false, run: function () { jumpToTool("tenor", "b-tenor"); } }
+    ];
+
+    var steps = [
+      {
+        id: 1, title: "Dig Up Clips", shortTitle: "Dig Up",
+        shortDone: total + " in the burrow", shortTodo: S.stateMissing ? "Build the burrow" : "Raid the telly vault",
+        summary: S.stateMissing
+          ? "*Squeak!* Welcome to the Broom Cupboard! First click Bootstrap data Branch so I have somewhere to stash our clips."
+          : "*Squeak!* Welcome! Pick a classic UK telly show, paste a YouTube link, or drop a local .mp4/.webm into the burrow.",
+        bullets: [
+          "Hunt Show digs up preset telly queries and queues up to 4 AI-picked moments per tape.",
+          "Paste URL grabs a single YouTube video or Short straight off the telly.",
+          "Upload lets you drag-and-drop any .mp4 or .webm up to 20 MB."
+        ],
+        done: !S.stateMissing && total > 0, actions: s1Actions
+      },
+      {
+        id: 2, title: "Cook the GIFs", shortTitle: "Cook GIFs",
+        shortDone: rendered + " sizzling", shortTodo: queued > 0 ? (queued + " in the queue") : "Fire up FFmpeg",
+        summary: queued > 0
+          ? ("*Squeak!* " + queued + " clip(s) queued in the burrow! Hit Render Next Batch so Gemini picks the loop and FFmpeg cooks each GIF.")
+          : "Once you've bagged a few clips, run Render Next Batch so Gemini trims out the best reaction loop.",
+        bullets: [
+          "Everything cooks inside GitHub Actions — watch the Jobs light turn orange then green.",
+          "Tick 'Retry failed clips first' if a grumpy YouTube tape needed another chew."
+        ],
+        done: rendered > 0, actions: s2Actions
+      },
+      {
+        id: 3, title: "Trim & Approve", shortTitle: "Approve",
+        shortDone: (approved + published) + " approved", shortTodo: pending > 0 ? (pending + " need a squeak") : "Check Clip Studio",
+        summary: pending > 0
+          ? ("Ooh! " + pending + " freshly cooked GIF(s) ready for inspection. Open Clip Studio to tweak tags, test captions, nudge trim, and Approve!")
+          : "Click any clip card to inspect its loop, polish reaction/show tags, preview a caption, and stamp Approve.",
+        bullets: [
+          "Hotkeys in Clip Studio: Left/Right hops clips, A approves, R rejects!",
+          "Only Approved clips make it onto Tenor packs and GIPHY broadcasts."
+        ],
+        done: (approved + published) > 0, actions: s3Actions
+      },
+      {
+        id: 4, title: "Broadcast It!", shortTitle: "Broadcast",
+        shortDone: published > 0 ? (published + " live on GIPHY") : "Tenor pack bagged",
+        shortTodo: approved > 0 ? (approved + " ready for air") : "GIPHY or Tenor ZIP",
+        summary: approved > 0
+          ? ("Smashing! " + approved + " Approved GIF(s) ready to go on air. Grab a Tenor ZIP pack or run a GIPHY Dry-Run first!")
+          : "Ship Approved GIFs by bagging a Tenor ZIP (manifest.json + tags.csv) or beaming them straight to GIPHY.",
+        bullets: [
+          "GIPHY allows 10 uploads a day — always test with GIPHY Dry-Run before going live.",
+          "Tenor ZIP packs every Approved GIF with ready-to-paste tags for tenor.com."
+        ],
+        done: published > 0 || S.onboardExported, actions: s4Actions
+      }
+    ];
+
+    var doneCount = 0, nextStepId = 4, foundNext = false;
+    steps.forEach(function (st) {
+      if (st.done) doneCount++;
+      else if (!foundNext) { nextStepId = st.id; foundNext = true; }
+    });
+    return { steps: steps, doneCount: doneCount, nextStepId: nextStepId };
+  }
+
+  function renderOnboarding() {
+    var strip = $("onboarding-strip");
+    var model = getOnboardingModel();
+    if (S.lastOnboardDoneCount >= 0 && model.doneCount > S.lastOnboardDoneCount) {
+      announce("Onboarding progress: " + model.doneCount + " of 4 steps complete.", false);
+    }
+    S.lastOnboardDoneCount = model.doneCount;
+    strip.hidden = S.onboardDismissed;
+    if (!S.onboardDismissed) {
+      $("onboard-progress").value = model.doneCount;
+      $("onboard-summary").textContent = model.doneCount === 4 ? "4 / 4 · Top Gopher!" : (model.doneCount + " / 4 done");
+      var activeId = S.onboardSelectedStep || model.nextStepId;
+      var activeStep = model.steps[activeId - 1] || model.steps[0];
+
+      var list = $("onboard-steps");
+      list.textContent = "";
+      model.steps.forEach(function (st) {
+        var isNext = !st.done && st.id === model.nextStepId;
+        var isSel = st.id === activeStep.id;
+        var cls = "onboard-step bevel-out" + (st.done ? " is-done" : (isNext ? " is-next" : ""));
+        var badgeText = st.done ? "Done" : (isNext ? "Next" : "Step " + st.id);
+        var btn = h("button", {
+          type: "button", class: cls, "data-step": String(st.id),
+          "aria-current": isSel ? "step" : null,
+          onclick: function () { S.onboardSelectedStep = st.id; renderOnboarding(); }
+        },
+          h("div", { class: "onboard-step-head" },
+            h("span", { class: "step-num", text: st.done ? "✓" : String(st.id) }),
+            h("span", { class: "step-state", text: badgeText })
+          ),
+          h("span", { class: "step-title", text: st.title }),
+          h("span", { class: "step-sub", text: st.done ? st.shortDone : st.shortTodo })
+        );
+        list.appendChild(h("li", null, btn));
+      });
+
+      var bar = $("onboard-actionbar");
+      bar.textContent = "";
+      bar.appendChild(h("div", { class: "gordon-row" },
+        h("div", { class: "gordon-portrait bevel-out" }, gordonAvatar()),
+        h("div", { class: "gordon-bubble" },
+          h("strong", { class: "gordon-speaker", text: "Gordon (Step " + activeStep.id + "):" }),
+          activeStep.summary
+        )
+      ));
+      var ctas = h("div", { class: "onboard-ctas" });
+      activeStep.actions.forEach(function (act) {
+        ctas.appendChild(h("button", {
+          type: "button", class: "wb-btn tiny" + (act.primary ? " primary" : ""), text: act.label,
+          onclick: act.run
+        }));
+      });
+      bar.appendChild(ctas);
+    }
+    if ($("onboarding-dialog").open) renderWizard(model);
+  }
+
+  function toggleOnboardingBar(hidden, withToast) {
+    S.onboardDismissed = Boolean(hidden);
+    try { localStorage.setItem(LS_ONBOARD_HIDDEN, S.onboardDismissed ? "1" : "0"); } catch (e) { /* ignore */ }
+    renderOnboarding();
+    if (withToast && S.onboardDismissed) {
+      toast("*Squeak!* Gordon's popped back into the Broom Cupboard. Click Ask Gordon anytime to call him out.", "ok");
+    }
+  }
+
+  function renderWizard(model) {
+    model = model || getOnboardingModel();
+    var stepNum = Math.max(1, Math.min(4, S.wizardStep || model.nextStepId));
+    S.wizardStep = stepNum;
+    var step = model.steps[stepNum - 1];
+    $("wizard-title").textContent = "Gordon's Broom Cupboard · Step " + step.id + " of 4";
+    $("wizard-progress").value = step.id;
+
+    var stepper = $("wizard-stepper");
+    stepper.textContent = "";
+    model.steps.forEach(function (st) {
+      stepper.appendChild(h("button", {
+        type: "button",
+        class: "wizard-pill" + (st.done ? " is-done" : ""),
+        "aria-current": st.id === step.id ? "step" : null,
+        onclick: function () { S.wizardStep = st.id; renderWizard(model); }
+      }, String(st.id) + ". " + st.shortTitle));
+    });
+
+    var content = $("wizard-content");
+    content.textContent = "";
+    var primaryAct = step.actions[0];
+    var statusText = step.done ? "Gopher-Approved (" + step.shortDone + ")" : (step.id === model.nextStepId ? "Gordon recommends next" : "Coming up next");
+    var bullets = h("ul", { class: "wizard-bullets" });
+    step.bullets.forEach(function (b) { bullets.appendChild(h("li", { text: b })); });
+
+    var startBtn = h("button", {
+      type: "button", class: "wb-btn primary",
+      text: "Let's Go: " + primaryAct.label + " →",
+      onclick: function () { closeModal($("onboarding-dialog")); primaryAct.run(); }
+    });
+
+    content.appendChild(h("div", { class: "wizard-art bevel-out" }, gordonIllustration(step.id)));
+    content.appendChild(h("div", { class: "tool-stack" },
+      h("div", { class: "badge-row" },
+        h("h2", { text: step.id + ". " + step.title }),
+        h("span", { class: "badge " + (step.done ? "st-approved" : (step.id === model.nextStepId ? "st-candidate" : "")), text: statusText })
+      ),
+      h("p", { class: "wizard-speech", text: step.summary }),
+      bullets,
+      h("div", { class: "card-actions" }, startBtn)
+    ));
+
+    $("wizard-prev").disabled = step.id === 1;
+    $("wizard-next").textContent = step.id === 4 ? "Done · Start Digging!" : "Next Squeak →";
+    $("wizard-toggle-bar").textContent = S.onboardDismissed ? "Show Gordon's Bar" : "Hide Gordon's Bar";
+  }
+
+  function openWizard(stepId) {
+    var model = getOnboardingModel();
+    S.wizardStep = stepId || model.nextStepId;
+    renderWizard(model);
+    openModal($("onboarding-dialog"));
   }
 
   function ApiError(status, message, data) { this.name = "ApiError"; this.status = status; this.message = message; this.data = data; }
@@ -560,6 +906,7 @@
     });
 
     syncShowFilterOptions();
+    renderOnboarding();
 
     var grid = $("grid");
     grid.textContent = "";
@@ -583,14 +930,14 @@
       return box;
     }
     if (tab.id === "pending_review" && counts.queued > 0) {
-      box.appendChild(h("strong", { text: counts.queued + " clip(s) are queued and ready to render." }));
-      box.appendChild(h("p", { class: "attrib", text: "Run Render Next Batch so Gemini picks the looping reaction and FFmpeg creates the GIF." }));
+      box.appendChild(h("strong", { text: counts.queued + " clip(s) are queued in the burrow and ready to cook." }));
+      box.appendChild(h("p", { class: "attrib", text: "*Squeak!* Run Render Next Batch so Gemini picks the looping reaction and FFmpeg builds the GIF." }));
       box.appendChild(h("button", { type: "button", class: "wb-btn primary", text: "Open Render Tool", onclick: function () { selectTool("render"); openDrawer(); } }));
       return box;
     }
     if (tab.id === "pending_review" && !S.state.clips.length) {
-      box.appendChild(h("strong", { text: "No clips in the library yet." }));
-      box.appendChild(h("p", { class: "attrib", text: "Start by hunting a classic UK TV show, pasting a YouTube URL, or uploading a local .mp4/.webm clip." }));
+      box.appendChild(h("strong", { text: "The burrow's empty — no clips in the library yet!" }));
+      box.appendChild(h("p", { class: "attrib", text: "*Squeak!* Help Gordon start by hunting a classic UK TV show, pasting a YouTube URL, or uploading a local .mp4/.webm clip." }));
       box.appendChild(h("div", { class: "card-actions" },
         h("button", { type: "button", class: "wb-btn primary", text: "Hunt a Show", onclick: function () { selectTool("hunt-show"); openDrawer(); } }),
         h("button", { type: "button", class: "wb-btn", text: "Paste YouTube URL", onclick: function () { selectTool("hunt-url"); openDrawer(); } }),
@@ -987,6 +1334,9 @@
     var a = h("a", { href: url, download: "re_really_wilding_tenor_pack.zip" });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+    S.onboardExported = true;
+    try { localStorage.setItem(LS_ONBOARD_EXPORTED, "1"); } catch (e) { /* ignore */ }
+    renderOnboarding();
     toast("Tenor pack downloaded.", "ok");
   }
 
@@ -1056,7 +1406,24 @@
   function wireUiControls() {
     $("btn-jobs").addEventListener("click", function () { openModal($("jobs-dialog")); });
     $("btn-refresh-runs").addEventListener("click", guarded(refreshRuns));
-    $("btn-help").addEventListener("click", function () { openModal($("help-dialog")); });
+    $("btn-help").addEventListener("click", function () { openWizard(null); });
+    $("btn-onboard-tour").addEventListener("click", function () { openWizard(null); });
+    $("btn-onboard-hide").addEventListener("click", function () { toggleOnboardingBar(true, true); });
+    $("wizard-close").addEventListener("click", function () { closeModal($("onboarding-dialog")); });
+    $("wizard-prev").addEventListener("click", function () {
+      if (S.wizardStep > 1) { S.wizardStep--; renderWizard(); }
+    });
+    $("wizard-next").addEventListener("click", function () {
+      if (S.wizardStep < 4) { S.wizardStep++; renderWizard(); }
+      else closeModal($("onboarding-dialog"));
+    });
+    $("wizard-toggle-bar").addEventListener("click", function () { toggleOnboardingBar(!S.onboardDismissed, false); });
+    $("onboarding-dialog").addEventListener("keydown", function (e) {
+      var tag = e.target && e.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowLeft" && S.wizardStep > 1) { e.preventDefault(); S.wizardStep--; renderWizard(); }
+      else if (e.key === "ArrowRight" && S.wizardStep < 4) { e.preventDefault(); S.wizardStep++; renderWizard(); }
+    });
     $("btn-tools-drawer").addEventListener("click", openDrawer);
     $("btn-close-drawer").addEventListener("click", closeDrawer);
     $("drawer-backdrop").addEventListener("click", closeDrawer);
@@ -1136,6 +1503,7 @@
   }
 
   function showGate(message) {
+    closeModal($("onboarding-dialog"));
     $("app").hidden = true;
     ["signout", "btn-jobs", "btn-help", "btn-tools-drawer", "whoami", "repo-label", "library-readout"].forEach(function (id) {
       $(id).hidden = true;
@@ -1232,6 +1600,10 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     installDialogFallbacks();
+    try {
+      S.onboardDismissed = localStorage.getItem(LS_ONBOARD_HIDDEN) === "1";
+      S.onboardExported = localStorage.getItem(LS_ONBOARD_EXPORTED) === "1";
+    } catch (e) { /* ignore storage restrictions */ }
     $("gate-form").addEventListener("submit", function (ev) { submitGate(ev).catch(report); });
     $("signout").addEventListener("click", function () { signOut(); });
     wireWorkbench();

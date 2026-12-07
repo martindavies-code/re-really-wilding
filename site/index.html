@@ -34,7 +34,7 @@
       </button>
       <span id="whoami" class="who-pill" hidden></span>
       <code id="repo-label" class="repo-code" hidden></code>
-      <button id="btn-help" type="button" class="wb-btn" hidden>Guide</button>
+      <button id="btn-help" type="button" class="wb-btn" hidden>Ask Gordon</button>
       <button id="signout" type="button" class="wb-btn" hidden>Sign Out</button>
     </div>
   </header>
@@ -42,6 +42,22 @@
   <div id="banner" class="wb-banner bevel-out" role="alert" hidden></div>
 
   <main id="app" class="dp-workspace" hidden>
+    <section id="onboarding-strip" class="dp-window onboarding-window bevel-out" aria-labelledby="onboard-heading" hidden>
+      <div class="win-titlebar active">
+        <span class="win-gadget" aria-hidden="true">■</span>
+        <h2 id="onboard-heading">Gordon's 4-Step Quick Start</h2>
+        <div class="win-actions">
+          <span id="onboard-summary" class="onboard-summary">0 / 4 done</span>
+          <progress id="onboard-progress" class="dp-progress" max="4" value="0" aria-label="Workflow onboarding progress"></progress>
+          <button id="btn-onboard-tour" type="button" class="wb-btn tiny">Gordon's Tour</button>
+          <button id="btn-onboard-hide" type="button" class="wb-btn tiny" aria-label="Hide Gordon's Quick Start bar">Hide</button>
+          <span class="win-gadget" aria-hidden="true">▫▪</span>
+        </div>
+      </div>
+      <ol id="onboard-steps" class="onboard-steps" aria-label="Four workflow steps"></ol>
+      <div id="onboard-actionbar" class="onboard-actionbar bevel-in"></div>
+    </section>
+
     <section class="dp-window canvas-window bevel-out" aria-labelledby="canvas-heading">
       <div class="win-titlebar active">
         <span class="win-gadget" aria-hidden="true">■</span>
@@ -319,24 +335,36 @@
     </div>
   </dialog>
 
-  <dialog id="help-dialog" class="dp-dialog bevel-out" closedby="any" aria-labelledby="help-title">
+  <dialog id="onboarding-dialog" class="dp-dialog onboard-dialog bevel-out" closedby="any" aria-labelledby="wizard-title">
     <div class="win-titlebar active">
       <span class="win-gadget" aria-hidden="true">■</span>
-      <h1 id="help-title" class="dialog-h1">Quick Guide &amp; Shortcuts</h1>
-      <button id="help-close" type="button" class="wb-btn tiny" command="close" commandfor="help-dialog">Close</button>
+      <h1 id="wizard-title" class="dialog-h1">Gordon's Broom Cupboard · Step 1 of 4</h1>
+      <div class="win-actions">
+        <button id="wizard-close" type="button" class="wb-btn tiny" command="close" commandfor="onboarding-dialog">Close</button>
+        <span class="win-gadget" aria-hidden="true">▫▪</span>
+      </div>
     </div>
-    <div class="dialog-body help-body">
-      <ol>
-        <li><strong>Hunt or Upload:</strong> Pick a tool in the Toolbox to find YouTube moments or upload a local <code>.mp4</code>/<code>.webm</code>.</li>
-        <li><strong>Render:</strong> Run <em>Render Next Batch</em> so Gemini picks the looping moment and FFmpeg builds the GIF.</li>
-        <li><strong>Review &amp; Trim:</strong> Click any clip to open <em>Clip Studio</em>, refine tags, preview captions, nudge trim bounds, and Approve or Reject.</li>
-        <li><strong>Publish:</strong> Download a <em>Tenor ZIP</em> pack or run <em>GIPHY Dry-Run</em> then <em>Publish Approved to GIPHY</em>.</li>
-      </ol>
-      <h3>Keyboard Shortcuts</h3>
-      <ul>
-        <li><code>←</code> / <code>→</code> on stage tabs: switch review stages.</li>
-        <li>Inside Clip Studio (outside text inputs): <code>←</code> / <code>→</code> previous/next clip, <code>A</code> approve, <code>R</code> reject, <code>Esc</code> close.</li>
-      </ul>
+    <div class="dialog-body wizard-body">
+      <div class="wizard-top">
+        <div id="wizard-stepper" class="wizard-stepper" role="group" aria-label="Walkthrough steps"></div>
+        <progress id="wizard-progress" class="dp-progress full-progress" max="4" value="1" aria-label="Walkthrough step progress"></progress>
+      </div>
+      <div id="wizard-content" class="wizard-stage bevel-in"></div>
+      <div class="wizard-footer">
+        <button id="wizard-toggle-bar" type="button" class="wb-btn tiny">Hide Gordon's Bar</button>
+        <div class="dialog-actions">
+          <button id="wizard-prev" type="button" class="wb-btn">← Back</button>
+          <button id="wizard-next" type="button" class="wb-btn primary">Next Squeak →</button>
+        </div>
+      </div>
+      <details class="wizard-shortcuts bevel-in">
+        <summary>Gordon's Keyboard Shortcuts</summary>
+        <ul>
+          <li><code>←</code> / <code>→</code> on stage tabs: switch review stages.</li>
+          <li><code>←</code> / <code>→</code> inside this Walkthrough (outside inputs): switch onboarding steps.</li>
+          <li>Inside Clip Studio (outside text inputs): <code>←</code> / <code>→</code> previous/next clip, <code>A</code> approve, <code>R</code> reject, <code>Esc</code> close.</li>
+        </ul>
+      </details>
     </div>
   </dialog>
 
